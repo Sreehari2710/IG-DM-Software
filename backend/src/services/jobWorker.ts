@@ -8,6 +8,7 @@ import { exec } from 'child_process';
 import os from 'os';
 import prisma from '../lib/prisma.js';
 import { runInteraction } from './automationEngine.js';
+import { recoverStaleWarmups } from './warmupEngine.js';
 
 let isProcessing = false;
 const campaignCooldowns = new Map<string, number>(); // Map<campaignId, nextAllowedTimestamp>
@@ -166,6 +167,8 @@ export async function startWorker(): Promise<void> {
   } catch (err) {
     console.error('[Worker] Failed to recover stuck running jobs:', err);
   }
+
+  await recoverStaleWarmups();
 
   console.log('[Worker] Job queue worker started — polling every 5s');
   setInterval(processTick, 5000);
