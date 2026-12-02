@@ -17,6 +17,7 @@ model User {
   sessions  InstagramSession[]
   campaigns Campaign[]
   settings  UserSettings?
+  warmupSessions WarmupSession[]
 }
 
 model InstagramSession {
@@ -31,6 +32,7 @@ model InstagramSession {
   updatedAt         DateTime @updatedAt
   user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaigns         Campaign[]
+  warmupSessions    WarmupSession[]
 }
 
 model Campaign {
@@ -63,6 +65,19 @@ model JobQueue {
   executedAt    DateTime?
   createdAt     DateTime @default(now())
   campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+}
+
+model WarmupSession {
+  id          String    @id @default(cuid())
+  userId      String
+  sessionId   String
+  durationMin Int
+  status      String    @default("RUNNING")
+  startedAt   DateTime  @default(now())
+  endedAt     DateTime?
+  activityLog String    @default("[]")
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session     InstagramSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
 
 model UserSettings {
