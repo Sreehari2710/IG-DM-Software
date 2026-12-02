@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import prisma from '../lib/prisma.js';
 import { enqueueJobs } from '../services/jobWorker.js';
+import { isSessionBusy } from '../services/sessionGuard.js';
 
 // ─── Create Campaign ─────────────────────────────────────────────────────────
 export const createCampaign = async (req: Request, res: Response): Promise<void> => {
@@ -79,6 +80,12 @@ export const createCampaign = async (req: Request, res: Response): Promise<void>
     });
     if (!session) {
       res.status(400).json({ error: 'No active Instagram session. Please connect your account first.' });
+      return;
+    }
+
+    const busyReason = await isSessionBusy(session.id);
+    if (busyReason) {
+      res.status(400).json({ error: busyReason });
       return;
     }
 
@@ -180,6 +187,15 @@ export const pauseCampaign = async (req: Request, res: Response): Promise<void> 
 export const resumeCampaign = async (req: Request, res: Response): Promise<void> => {
   const id = req.params.id as string;
   try {
+    const existing = await prisma.campaign.findUnique({ where: { id }, select: { sessionId: true } });
+    if (existing) {
+      const busyReason = await isSessionBusy(existing.sessionId);
+      if (busyReason) {
+        res.status(400).json({ error: busyReason });
+        return;
+      }
+    }
+
     const campaign = await prisma.campaign.update({ where: { id }, data: { status: 'RUNNING' } });
     res.json(campaign);
   } catch (err) {

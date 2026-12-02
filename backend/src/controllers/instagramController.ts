@@ -7,6 +7,7 @@ import { chromium } from 'playwright-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import prisma from '../lib/prisma.js';
 import { encryptString } from '../lib/crypto.js';
+import { isSessionBusy } from '../services/sessionGuard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -79,6 +80,15 @@ export const connectInstagram = async (req: Request, res: Response): Promise<voi
     if (!userExists) {
       res.status(400).json({ error: 'User session has expired. Please sign out and sign back in.' });
       return;
+    }
+
+    const activeSession = await prisma.instagramSession.findFirst({ where: { userId, isActive: true } });
+    if (activeSession) {
+      const busyReason = await isSessionBusy(activeSession.id);
+      if (busyReason) {
+        res.status(400).json({ error: busyReason });
+        return;
+      }
     }
 
     const profileDir = path.join(PROFILES_DIR, userId);
