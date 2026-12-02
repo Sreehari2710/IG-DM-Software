@@ -218,7 +218,7 @@ async function startWarmup(
     return { error: busyReason };
   }
 
-  const session = await prisma.instagramSession.findUnique({ where: { id: sessionId } });
+  const session = await prisma.instagramSession.findFirst({ where: { id: sessionId, userId } });
   if (!session) {
     return { error: 'Instagram session not found.' };
   }
