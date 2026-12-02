@@ -9,6 +9,7 @@ import authRoutes from './routes/authRoutes.js';
 import instagramRoutes from './routes/instagramRoutes.js';
 import campaignRoutes from './routes/campaignRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
+import warmupRoutes from './routes/warmupRoutes.js';
 import { startWorker } from './services/jobWorker.js';
 
 dotenv.config();
@@ -31,6 +32,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/instagram', instagramRoutes);
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/warmup', warmupRoutes);
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', port: PORT }));
 
