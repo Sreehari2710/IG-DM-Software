@@ -17,9 +17,13 @@ CREATE TABLE IF NOT EXISTS "WarmupSession" (
     "startedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "endedAt" DATETIME,
     "activityLog" TEXT NOT NULL DEFAULT '[]',
+    "activities" TEXT NOT NULL DEFAULT '["STORY","REELS","EXPLORE","FOLLOW_UNFOLLOW"]',
     CONSTRAINT "WarmupSession_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "WarmupSession_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "InstagramSession" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 )`;
+
+const WARMUP_SESSION_ACTIVITIES_COLUMN_SQL = `
+ALTER TABLE "WarmupSession" ADD COLUMN "activities" TEXT NOT NULL DEFAULT '["STORY","REELS","EXPLORE","FOLLOW_UNFOLLOW"]'`;
 
 async function ensureWarmupSessionTable(): Promise<void> {
   try {
@@ -29,4 +33,15 @@ async function ensureWarmupSessionTable(): Promise<void> {
   }
 }
 
-export { ensureWarmupSessionTable };
+async function ensureWarmupSessionActivitiesColumn(): Promise<void> {
+  try {
+    await prisma.$executeRawUnsafe(WARMUP_SESSION_ACTIVITIES_COLUMN_SQL);
+  } catch (err) {
+    // Expected on every boot after the first: the column already exists.
+    if (!String(err).includes('duplicate column')) {
+      console.error('[DB] Failed to ensure WarmupSession.activities column exists:', err);
+    }
+  }
+}
+
+export { ensureWarmupSessionTable, ensureWarmupSessionActivitiesColumn };

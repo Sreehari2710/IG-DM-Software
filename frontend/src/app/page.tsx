@@ -27,6 +27,7 @@ type Campaign = {
 type User = { id: string; name: string; email: string };
 type Session = { id: string; username: string; proxyUrl?: string };
 type WarmupActivity = { time: string; action: string; detail: string };
+type ActivityKind = 'STORY' | 'REELS' | 'EXPLORE' | 'FOLLOW_UNFOLLOW';
 type WarmupStatus = {
   active: boolean;
   warmupSessionId?: string;
@@ -34,6 +35,15 @@ type WarmupStatus = {
   startedAt?: string;
   durationMin?: number;
   activityLog?: WarmupActivity[];
+  activities?: ActivityKind[];
+};
+
+const ALL_ACTIVITIES: ActivityKind[] = ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW'];
+const ACTIVITY_LABELS: Record<ActivityKind, string> = {
+  STORY: 'Stories',
+  REELS: 'Reels',
+  EXPLORE: 'Explore',
+  FOLLOW_UNFOLLOW: 'Follow Profiles',
 };
 
 // ─── API base resolver ────────────────────────────────────────────────────────
@@ -91,6 +101,13 @@ export default function Dashboard() {
   const [warmupDuration, setWarmupDuration] = useState(10);
   const [warmupBusy, setWarmupBusy] = useState(false);
   const [warmupError, setWarmupError] = useState<string | null>(null);
+  const [warmupActivities, setWarmupActivities] = useState<ActivityKind[]>(ALL_ACTIVITIES);
+
+  const toggleWarmupActivity = (kind: ActivityKind) => {
+    setWarmupActivities(prev =>
+      prev.includes(kind) ? prev.filter(a => a !== kind) : [...prev, kind]
+    );
+  };
 
   // ── Bootstrap ──────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -246,7 +263,10 @@ export default function Dashboard() {
     setWarmupBusy(true);
     setWarmupError(null);
     try {
-      await axios.post(`${API}/api/warmup/start`, { userId: user.id, sessionId: session.id, durationMin: warmupDuration });
+      await axios.post(`${API}/api/warmup/start`, {
+        userId: user.id, sessionId: session.id, durationMin: warmupDuration,
+        activities: warmupActivities.length > 0 ? warmupActivities : ALL_ACTIVITIES,
+      });
       await fetchAll(user.id, true);
     } catch (e: any) {
       console.error(e);
@@ -462,7 +482,20 @@ export default function Dashboard() {
                         onChange={e => setWarmupDuration(+e.target.value)}/>
                       <span className="form-hint">How long the account should warm up for</span>
                     </div>
-                    <button className="btn btn-primary" disabled={!session || campaignActive || warmupBusy}
+                    <div className="form-group">
+                      <label className="form-label">Activities</label>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                        {ALL_ACTIVITIES.map(kind => (
+                          <label key={kind} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                            <input type="checkbox" checked={warmupActivities.includes(kind)}
+                              onChange={() => toggleWarmupActivity(kind)} />
+                            {ACTIVITY_LABELS[kind]}
+                          </label>
+                        ))}
+                      </div>
+                      <span className="form-hint">Pick which activities should run during warm-up</span>
+                    </div>
+                    <button className="btn btn-primary" disabled={!session || campaignActive || warmupBusy || warmupActivities.length === 0}
                       onClick={startWarmup}>
                       {warmupBusy ? <><Loader2 size={14} className="pulse"/> Starting...</> : <><Play size={14}/> Start Warm-up</>}
                     </button>

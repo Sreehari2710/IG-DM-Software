@@ -4,7 +4,11 @@ const { startWarmup, stopWarmup } = vi.hoisted(() => ({
   startWarmup: vi.fn(),
   stopWarmup: vi.fn(),
 }));
-vi.mock('../../services/warmupEngine.js', () => ({ startWarmup, stopWarmup }));
+vi.mock('../../services/warmupEngine.js', () => ({
+  startWarmup,
+  stopWarmup,
+  ALL_ACTIVITIES: ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW'],
+}));
 
 const { findFirst } = vi.hoisted(() => ({ findFirst: vi.fn() }));
 vi.mock('../../lib/prisma.js', () => ({ default: { warmupSession: { findFirst } } }));
@@ -52,6 +56,34 @@ describe('startWarmupHandler', () => {
   it('returns 400 without calling the engine when durationMin exceeds the allowed range', async () => {
     const res = mockRes();
     await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 500 } } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(startWarmup).not.toHaveBeenCalled();
+  });
+
+  it('defaults to all activities when none are provided', async () => {
+    startWarmup.mockResolvedValue({ id: 'w1' });
+    const res = mockRes();
+    await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 10 } } as any, res);
+    expect(startWarmup).toHaveBeenCalledWith('u1', 's1', 10, ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW']);
+  });
+
+  it('passes the selected activities through to the engine', async () => {
+    startWarmup.mockResolvedValue({ id: 'w1' });
+    const res = mockRes();
+    await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 10, activities: ['REELS', 'EXPLORE'] } } as any, res);
+    expect(startWarmup).toHaveBeenCalledWith('u1', 's1', 10, ['REELS', 'EXPLORE']);
+  });
+
+  it('returns 400 without calling the engine when activities is not a valid array', async () => {
+    const res = mockRes();
+    await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 10, activities: ['NOT_REAL'] } } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(startWarmup).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 without calling the engine when activities is an empty array', async () => {
+    const res = mockRes();
+    await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 10, activities: [] } } as any, res);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(startWarmup).not.toHaveBeenCalled();
   });

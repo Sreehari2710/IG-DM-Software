@@ -1,11 +1,13 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { executeRawUnsafe } = vi.hoisted(() => ({ executeRawUnsafe: vi.fn().mockResolvedValue(0) }));
 vi.mock('../../lib/prisma.js', () => ({
   default: { $executeRawUnsafe: executeRawUnsafe },
 }));
 
-import { ensureWarmupSessionTable } from '../dbSchemaSync.js';
+import { ensureWarmupSessionTable, ensureWarmupSessionActivitiesColumn } from '../dbSchemaSync.js';
+
+beforeEach(() => executeRawUnsafe.mockClear());
 
 describe('ensureWarmupSessionTable', () => {
   it('issues an idempotent CREATE TABLE IF NOT EXISTS for WarmupSession', async () => {
@@ -27,5 +29,26 @@ describe('ensureWarmupSessionTable', () => {
   it('does not throw when the underlying call fails for another reason', async () => {
     executeRawUnsafe.mockRejectedValueOnce(new Error('disk full'));
     await expect(ensureWarmupSessionTable()).resolves.toBeUndefined();
+  });
+});
+
+describe('ensureWarmupSessionActivitiesColumn', () => {
+  it('issues an ALTER TABLE to add the activities column with its default', async () => {
+    executeRawUnsafe.mockResolvedValueOnce(0);
+    await ensureWarmupSessionActivitiesColumn();
+    expect(executeRawUnsafe).toHaveBeenCalledTimes(1);
+    const sql = executeRawUnsafe.mock.calls[0][0] as string;
+    expect(sql).toContain('ALTER TABLE "WarmupSession"');
+    expect(sql).toContain('ADD COLUMN "activities"');
+  });
+
+  it('does not throw when the column already exists', async () => {
+    executeRawUnsafe.mockRejectedValueOnce(new Error('duplicate column name: activities'));
+    await expect(ensureWarmupSessionActivitiesColumn()).resolves.toBeUndefined();
+  });
+
+  it('does not throw when the underlying call fails for another reason', async () => {
+    executeRawUnsafe.mockRejectedValueOnce(new Error('disk full'));
+    await expect(ensureWarmupSessionActivitiesColumn()).resolves.toBeUndefined();
   });
 });

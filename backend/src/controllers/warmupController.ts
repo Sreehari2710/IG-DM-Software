@@ -1,13 +1,14 @@
 import { Request, Response } from 'express';
 import prisma from '../lib/prisma.js';
-import { startWarmup, stopWarmup } from '../services/warmupEngine.js';
+import { startWarmup, stopWarmup, ALL_ACTIVITIES, type ActivityKind } from '../services/warmupEngine.js';
 
 // ─── Start Warm-up ───────────────────────────────────────────────────────────
 export const startWarmupHandler = async (req: Request, res: Response): Promise<void> => {
-  const { userId, sessionId, durationMin } = req.body as {
+  const { userId, sessionId, durationMin, activities } = req.body as {
     userId: string;
     sessionId: string;
     durationMin: number;
+    activities?: unknown;
   };
 
   if (!userId || !sessionId || !durationMin) {
@@ -19,8 +20,21 @@ export const startWarmupHandler = async (req: Request, res: Response): Promise<v
     return;
   }
 
+  let selectedActivities: ActivityKind[] = ALL_ACTIVITIES;
+  if (activities !== undefined) {
+    if (
+      !Array.isArray(activities) ||
+      activities.length === 0 ||
+      !activities.every((a) => ALL_ACTIVITIES.includes(a))
+    ) {
+      res.status(400).json({ error: `activities must be a non-empty array from: ${ALL_ACTIVITIES.join(', ')}` });
+      return;
+    }
+    selectedActivities = activities as ActivityKind[];
+  }
+
   try {
-    const result = await startWarmup(userId, sessionId, durationMin);
+    const result = await startWarmup(userId, sessionId, durationMin, selectedActivities);
     if ('error' in result) {
       const isBusy = result.error.includes('running') || result.error.includes('finishing');
       res.status(isBusy ? 409 : 400).json({ error: result.error });
@@ -77,6 +91,7 @@ export const getWarmupStatus = async (req: Request, res: Response): Promise<void
       startedAt: row.startedAt,
       durationMin: row.durationMin,
       activityLog: JSON.parse(row.activityLog),
+      activities: JSON.parse((row as { activities?: string }).activities ?? JSON.stringify(ALL_ACTIVITIES)),
     });
   } catch (err) {
     console.error('[Warmup] Status error:', err);

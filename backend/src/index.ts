@@ -11,7 +11,7 @@ import campaignRoutes from './routes/campaignRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import warmupRoutes from './routes/warmupRoutes.js';
 import { startWorker } from './services/jobWorker.js';
-import { ensureWarmupSessionTable } from './services/dbSchemaSync.js';
+import { ensureWarmupSessionTable, ensureWarmupSessionActivitiesColumn } from './services/dbSchemaSync.js';
 
 dotenv.config();
 
@@ -50,6 +50,7 @@ app.get('*', (req, res) => {
 app.listen(PORT, '127.0.0.1', async () => {
   console.log(`[Backend] Running on http://127.0.0.1:${PORT}`);
   await ensureWarmupSessionTable();
+  await ensureWarmupSessionActivitiesColumn();
   await startWorker();
 
   // Notify the Electron main process that the backend is fully booted and ready

@@ -7,7 +7,7 @@ vi.mock('../../lib/prisma.js', () => ({
   default: { warmupSession: { updateMany } },
 }));
 
-import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, decideFollowAction, dismissOnetapPrompt } from '../warmupEngine.js';
+import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, dismissOnetapPrompt } from '../warmupEngine.js';
 
 describe('appendActivityLog', () => {
   it('adds the new entry and keeps only the most recent 50', () => {
@@ -42,6 +42,22 @@ describe('buildCyclePhases', () => {
     const phases = buildCyclePhases(2);
     expect(phases.reduce((s, p) => s + p.ms, 0)).toBe(2 * 60_000);
   });
+
+  it('restricts to only the selected activities, still totalling the full cycle', () => {
+    const phases = buildCyclePhases(8, ['REELS', 'EXPLORE']);
+    expect(phases.map(p => p.kind)).toEqual(['REELS', 'EXPLORE']);
+    expect(phases.reduce((s, p) => s + p.ms, 0)).toBe(8 * 60_000);
+  });
+
+  it('gives a single selected activity the entire cycle', () => {
+    const phases = buildCyclePhases(8, ['FOLLOW_UNFOLLOW']);
+    expect(phases).toEqual([{ kind: 'FOLLOW_UNFOLLOW', ms: 8 * 60_000 }]);
+  });
+
+  it('falls back to all activities when given an empty selection', () => {
+    const phases = buildCyclePhases(8, []);
+    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW']);
+  });
 });
 
 describe('shouldContinue', () => {
@@ -61,22 +77,6 @@ describe('shouldContinue', () => {
     const startedAt = new Date('2026-01-01T00:00:00Z');
     const now = new Date('2026-01-01T00:01:00Z');
     expect(shouldContinue({ startedAt, durationMin: 10 }, now, true)).toBe(false);
-  });
-});
-
-describe('decideFollowAction', () => {
-  it('always follows when nothing has been followed yet (never unfollows a pre-existing account)', () => {
-    for (let i = 0; i < 50; i++) {
-      expect(decideFollowAction(0, Math.random)).toBe('FOLLOW');
-    }
-  });
-
-  it('only unfollows accounts warm-up itself followed, so it can unfollow once something is tracked', () => {
-    expect(decideFollowAction(2, () => 0.9)).toBe('UNFOLLOW');
-  });
-
-  it('can still choose to follow another account even when some are already tracked', () => {
-    expect(decideFollowAction(2, () => 0.0)).toBe('FOLLOW');
   });
 });
 

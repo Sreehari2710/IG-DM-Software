@@ -21,11 +21,7 @@ type ActivityKind = 'REELS' | 'STORY' | 'EXPLORE' | 'PROFILE' | 'FOLLOW_UNFOLLOW
 // reels, then browse explore, then follow a few profiles found there. Each
 // phase gets a share of one "cycle"; once all phases finish, the cycle
 // repeats from the top for as long as the session has time left.
-// TEMP DEBUG: isolate FOLLOW_UNFOLLOW only, and skip the headless switch, to
-// diagnose the follow-button selector live. Set back to false to restore the
-// normal full phase sequence and the headed->headless switch.
-const DEBUG_FOLLOW_ONLY_HEADED = true;
-
+const ALL_ACTIVITIES: ActivityKind[] = ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW'];
 const CYCLE_BASE_MINUTES = 8;
 const PHASE_SHARES: { kind: ActivityKind; share: number }[] = [
   { kind: 'STORY', share: 0.15 },
@@ -34,23 +30,20 @@ const PHASE_SHARES: { kind: ActivityKind; share: number }[] = [
   { kind: 'FOLLOW_UNFOLLOW', share: 0.20 },
 ];
 
-function buildCyclePhases(durationMin: number): { kind: ActivityKind; ms: number }[] {
+// Only the selected activities get a phase; the time that would have gone to
+// a skipped one is redistributed proportionally among the rest, so the
+// whole cycle length is always used.
+function buildCyclePhases(durationMin: number, activities: ActivityKind[] = ALL_ACTIVITIES): { kind: ActivityKind; ms: number }[] {
+  const filtered = PHASE_SHARES.filter((p) => activities.includes(p.kind));
+  const selected = filtered.length > 0 ? filtered : PHASE_SHARES;
+  const totalShare = selected.reduce((sum, p) => sum + p.share, 0);
   const cycleMinutes = Math.min(durationMin, CYCLE_BASE_MINUTES);
   const cycleMs = cycleMinutes * 60_000;
-  return PHASE_SHARES.map((p) => ({ kind: p.kind, ms: Math.round(p.share * cycleMs) }));
+  return selected.map((p) => ({ kind: p.kind, ms: Math.round((p.share / totalShare) * cycleMs) }));
 }
 
 // Ids whose next shouldContinue() check should end the loop early (set by stopWarmup)
 const stoppedIds = new Set<string>();
-
-// Profile URLs each warm-up session has itself followed, so unfollow only
-// ever targets accounts warm-up followed, never a pre-existing follow.
-const followedByWarmup = new Map<string, Set<string>>();
-
-function decideFollowAction(followedCount: number, rng: () => number = Math.random): 'FOLLOW' | 'UNFOLLOW' {
-  if (followedCount === 0) return 'FOLLOW';
-  return rng() < 0.3 ? 'FOLLOW' : 'UNFOLLOW';
-}
 
 // Instagram shows a "Continue as <username>" interstitial at /accounts/onetap/
 // after loading with a remembered session. Navigating straight past it (e.g.
@@ -157,52 +150,33 @@ async function runProfileActivity(page: import('playwright').Page): Promise<stri
   }
 }
 
-async function runFollowUnfollowActivity(page: import('playwright').Page, warmupId: string): Promise<string> {
+// Follow-only: never unfollows anything, including accounts warm-up itself
+// followed earlier in the session.
+async function runFollowUnfollowActivity(page: import('playwright').Page): Promise<string> {
   try {
-    const followed = followedByWarmup.get(warmupId) ?? new Set<string>();
-    const action = decideFollowAction(followed.size);
-
-    if (action === 'UNFOLLOW') {
-      const target = followed.values().next().value as string;
-      await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-      await sleep(randomBetween(1000, 2000));
-      // Exact match: avoid matching "Follow" while looking for "Following".
-      // Not scoped to a <button> tag: Instagram renders this as a div/span
-      // with role="button", not a literal <button> element.
-      const openedConfirm = await humanClick(page, ':text-is("Following")').catch(() => false);
-      if (!openedConfirm) return 'tried to unfollow a profile warm-up had followed, but the button was gone';
-      await sleep(randomBetween(500, 1000));
-      const confirmed = await humanClick(page, ':text-is("Unfollow")').catch(() => false);
-      if (!confirmed) return 'opened unfollow confirmation but could not confirm it';
-      followed.delete(target);
-      followedByWarmup.set(warmupId, followed);
-      return 'unfollowed a profile warm-up had followed';
-    }
-
     await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await sleep(randomBetween(1000, 2000));
     const visited = await humanClick(page, 'main a[href^="/"][role="link"]').catch(() => false);
     if (!visited) return 'no profile link found to follow';
     await sleep(randomBetween(1500, 2500));
     // Exact match: avoid matching "Following" while looking for "Follow".
-    // Not scoped to a <button> tag — see the unfollow case above.
+    // Not scoped to a <button> tag: Instagram renders this as a div/span
+    // with role="button", not a literal <button> element.
     const followedNow = await humanClick(page, ':text-is("Follow")').catch(() => false);
     if (!followedNow) return 'visited a profile but did not follow (already following, or no Follow button)';
-    followed.add(page.url());
-    followedByWarmup.set(warmupId, followed);
     return 'followed a profile';
   } catch (err) {
     return `failed: ${String(err)}`;
   }
 }
 
-async function runActivity(kind: ActivityKind, page: import('playwright').Page, warmupId: string): Promise<string> {
+async function runActivity(kind: ActivityKind, page: import('playwright').Page): Promise<string> {
   switch (kind) {
     case 'REELS': return runReelsActivity(page);
     case 'STORY': return runStoryActivity(page);
     case 'EXPLORE': return runExploreActivity(page);
     case 'PROFILE': return runProfileActivity(page);
-    case 'FOLLOW_UNFOLLOW': return runFollowUnfollowActivity(page, warmupId);
+    case 'FOLLOW_UNFOLLOW': return runFollowUnfollowActivity(page);
   }
 }
 
@@ -235,7 +209,8 @@ async function runWarmupLoop(
   warmupId: string,
   session: { browserProfilePath: string | null; storageStatePath: string | null; proxyUrl: string | null },
   startedAt: Date,
-  durationMin: number
+  durationMin: number,
+  activities: ActivityKind[] = ALL_ACTIVITIES
 ): Promise<void> {
   let context: Awaited<ReturnType<typeof launchContext>> | null = null;
   try {
@@ -244,9 +219,8 @@ async function runWarmupLoop(
     context = await launchContext(session, false, PROFILES_DIR);
     let page = await establishSession(context);
 
-    const phases = DEBUG_FOLLOW_ONLY_HEADED
-      ? [{ kind: 'FOLLOW_UNFOLLOW' as ActivityKind, ms: durationMin * 60_000 }]
-      : buildCyclePhases(durationMin);
+    const phases = buildCyclePhases(durationMin, activities);
+    const firstPhaseKind = phases[0]?.kind;
     let firstCycle = true;
     let switchedToHeadless = false;
     let endedEarly = false;
@@ -265,7 +239,7 @@ async function runWarmupLoop(
             break;
           }
 
-          const detail = await runActivity(phase.kind, page, warmupId);
+          const detail = await runActivity(phase.kind, page);
 
           const current = await prisma.warmupSession.findUnique({ where: { id: warmupId } });
           if (current) {
@@ -278,7 +252,7 @@ async function runWarmupLoop(
 
         if (endedEarly) break outer;
 
-        if (!DEBUG_FOLLOW_ONLY_HEADED && firstCycle && !switchedToHeadless && phase.kind === 'STORY') {
+        if (firstCycle && !switchedToHeadless && phase.kind === firstPhaseKind) {
           context = await switchToHeadless(context, session);
           page = await establishSession(context);
           switchedToHeadless = true;
@@ -305,7 +279,6 @@ async function runWarmupLoop(
     }).catch(() => {});
   } finally {
     stoppedIds.delete(warmupId);
-    followedByWarmup.delete(warmupId);
     if (context) {
       await Promise.race([
         context.close(),
@@ -318,11 +291,14 @@ async function runWarmupLoop(
 async function startWarmup(
   userId: string,
   sessionId: string,
-  durationMin: number
+  durationMin: number,
+  activities: ActivityKind[] = ALL_ACTIVITIES
 ): Promise<{ id: string } | { error: string }> {
   if (!(durationMin > 0)) {
     return { error: 'durationMin must be a positive number.' };
   }
+
+  const selectedActivities = activities.length > 0 ? activities : ALL_ACTIVITIES;
 
   const busyReason = await isSessionBusy(sessionId);
   if (busyReason) {
@@ -335,11 +311,11 @@ async function startWarmup(
   }
 
   const warmup = await prisma.warmupSession.create({
-    data: { userId, sessionId, durationMin },
+    data: { userId, sessionId, durationMin, activities: JSON.stringify(selectedActivities) },
   });
 
   // Fire-and-forget: the loop runs in the background, not awaited here.
-  void runWarmupLoop(warmup.id, session, warmup.startedAt, durationMin);
+  void runWarmupLoop(warmup.id, session, warmup.startedAt, durationMin, selectedActivities);
 
   return { id: warmup.id };
 }
@@ -357,10 +333,10 @@ async function stopWarmup(warmupSessionId: string): Promise<{ success: true } | 
 }
 
 export {
+  ALL_ACTIVITIES,
   appendActivityLog,
   buildCyclePhases,
   shouldContinue,
-  decideFollowAction,
   dismissOnetapPrompt,
   recoverStaleWarmups,
   runWarmupLoop,
