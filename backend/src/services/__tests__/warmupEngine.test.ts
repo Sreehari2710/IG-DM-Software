@@ -7,7 +7,7 @@ vi.mock('../../lib/prisma.js', () => ({
   default: { warmupSession: { updateMany } },
 }));
 
-import { appendActivityLog, pickRandomActivity, shouldContinue, recoverStaleWarmups, decideFollowAction } from '../warmupEngine.js';
+import { appendActivityLog, pickRandomActivity, shouldContinue, recoverStaleWarmups, decideFollowAction, dismissOnetapPrompt } from '../warmupEngine.js';
 
 describe('appendActivityLog', () => {
   it('adds the new entry and keeps only the most recent 50', () => {
@@ -61,6 +61,24 @@ describe('decideFollowAction', () => {
 
   it('can still choose to follow another account even when some are already tracked', () => {
     expect(decideFollowAction(2, () => 0.0)).toBe('FOLLOW');
+  });
+});
+
+describe('dismissOnetapPrompt', () => {
+  it('clicks Continue when Instagram shows the remembered-login interstitial', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const page = { url: () => 'https://www.instagram.com/accounts/onetap/?next=%2F' } as any;
+    const clicked = await dismissOnetapPrompt(page, click);
+    expect(click).toHaveBeenCalledWith(page, 'button:text-is("Continue")');
+    expect(clicked).toBe(true);
+  });
+
+  it('does nothing when not on the onetap interstitial', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const page = { url: () => 'https://www.instagram.com/explore/' } as any;
+    const clicked = await dismissOnetapPrompt(page, click);
+    expect(click).not.toHaveBeenCalled();
+    expect(clicked).toBe(false);
   });
 });
 

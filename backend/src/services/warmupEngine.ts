@@ -29,6 +29,18 @@ function decideFollowAction(followedCount: number, rng: () => number = Math.rand
   return rng() < 0.3 ? 'FOLLOW' : 'UNFOLLOW';
 }
 
+// Instagram shows a "Continue as <username>" interstitial at /accounts/onetap/
+// after loading with a remembered session. Navigating straight past it (e.g.
+// to /explore/ or /reels/) gets served the logged-out, public version of the
+// page instead, so this must be dismissed once before any activity runs.
+async function dismissOnetapPrompt(
+  page: import('playwright').Page,
+  click: (page: import('playwright').Page, selector: string) => Promise<boolean> = humanClick
+): Promise<boolean> {
+  if (!page.url().includes('/accounts/onetap/')) return false;
+  return click(page, 'button:text-is("Continue")');
+}
+
 type ActivityLogEntry = { time: string; action: string; detail: string };
 
 const ACTIVITY_LOG_LIMIT = 50;
@@ -186,6 +198,13 @@ async function runWarmupLoop(
     context = await launchContext(session, false, PROFILES_DIR);
     const page = await context.newPage();
 
+    // Establish the session before any activity: load the root page once and
+    // dismiss the "Continue as <username>" interstitial if Instagram shows it.
+    await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+    await sleep(randomBetween(1000, 2000));
+    await dismissOnetapPrompt(page);
+    await sleep(randomBetween(1000, 2000));
+
     while (shouldContinue({ startedAt, durationMin }, new Date(), stoppedIds.has(warmupId))) {
       const challenged = await detectChallenge(page);
       if (challenged) {
@@ -282,6 +301,7 @@ export {
   pickRandomActivity,
   shouldContinue,
   decideFollowAction,
+  dismissOnetapPrompt,
   recoverStaleWarmups,
   runWarmupLoop,
   startWarmup,

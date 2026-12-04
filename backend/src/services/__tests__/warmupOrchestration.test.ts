@@ -22,7 +22,7 @@ vi.mock('../humanActions.js', () => ({
 }));
 
 const { newPage, close, launchContext } = vi.hoisted(() => ({
-  newPage: vi.fn().mockResolvedValue({ goto: vi.fn(), url: () => 'https://www.instagram.com/reels/' }),
+  newPage: vi.fn().mockResolvedValue({ goto: vi.fn().mockResolvedValue(undefined), url: () => 'https://www.instagram.com/reels/' }),
   close: vi.fn().mockResolvedValue(undefined),
   launchContext: vi.fn(),
 }));
