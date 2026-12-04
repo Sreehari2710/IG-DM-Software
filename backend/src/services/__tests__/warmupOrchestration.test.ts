@@ -97,6 +97,15 @@ describe('runWarmupLoop', () => {
     });
   });
 
+  it('launches headed first, then switches the same profile to headless after the first STORY phase', async () => {
+    warmupFindUnique.mockResolvedValue({ id: 'loop-headless-switch', status: 'RUNNING', activityLog: '[]' });
+    await runWarmupLoop('loop-headless-switch', session, new Date(), 0.0000001);
+    expect(launchContext.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(launchContext.mock.calls[0]).toEqual([session, false, expect.any(String)]);
+    expect(launchContext.mock.calls[1]).toEqual([session, true, expect.any(String)]);
+    expect(close).toHaveBeenCalled(); // the headed context gets closed before relaunching headless
+  });
+
   it('ends as FAILED as soon as a challenge/login-wall is detected', async () => {
     warmupFindUnique.mockResolvedValue({ id: 'loop-challenge', status: 'RUNNING', activityLog: '[]' });
     detectChallenge.mockResolvedValue(true);

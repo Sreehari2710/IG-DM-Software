@@ -7,7 +7,7 @@ vi.mock('../../lib/prisma.js', () => ({
   default: { warmupSession: { updateMany } },
 }));
 
-import { appendActivityLog, pickRandomActivity, shouldContinue, recoverStaleWarmups, decideFollowAction, dismissOnetapPrompt } from '../warmupEngine.js';
+import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, decideFollowAction, dismissOnetapPrompt } from '../warmupEngine.js';
 
 describe('appendActivityLog', () => {
   it('adds the new entry and keeps only the most recent 50', () => {
@@ -19,12 +19,28 @@ describe('appendActivityLog', () => {
   });
 });
 
-describe('pickRandomActivity', () => {
-  it('only ever returns one of the five known actions', () => {
-    const valid = ['REELS', 'STORY', 'EXPLORE', 'PROFILE', 'FOLLOW_UNFOLLOW'];
-    for (let i = 0; i < 100; i++) {
-      expect(valid).toContain(pickRandomActivity());
-    }
+describe('buildCyclePhases', () => {
+  it('splits a cycle into STORY, REELS, EXPLORE, FOLLOW_UNFOLLOW in that order', () => {
+    const phases = buildCyclePhases(8);
+    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW']);
+  });
+
+  it('gives each phase a share of the cycle length, totalling the full cycle', () => {
+    const phases = buildCyclePhases(8);
+    const totalMs = phases.reduce((sum, p) => sum + p.ms, 0);
+    expect(totalMs).toBe(8 * 60_000);
+    expect(phases.find(p => p.kind === 'REELS')!.ms).toBeGreaterThan(phases.find(p => p.kind === 'STORY')!.ms);
+  });
+
+  it('caps the cycle length at 8 minutes even when durationMin is much longer', () => {
+    const short = buildCyclePhases(8);
+    const long = buildCyclePhases(60);
+    expect(long.reduce((s, p) => s + p.ms, 0)).toBe(short.reduce((s, p) => s + p.ms, 0));
+  });
+
+  it('scales the cycle down for a warm-up shorter than the base cycle length', () => {
+    const phases = buildCyclePhases(2);
+    expect(phases.reduce((s, p) => s + p.ms, 0)).toBe(2 * 60_000);
   });
 });
 

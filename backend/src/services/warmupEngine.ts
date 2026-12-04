@@ -15,7 +15,25 @@ const USER_DATA_PATH = process.env.USER_DATA_PATH || path.join(__dirname, '..', 
 const PROFILES_DIR = path.join(USER_DATA_PATH, 'profiles');
 
 type ActivityKind = 'REELS' | 'STORY' | 'EXPLORE' | 'PROFILE' | 'FOLLOW_UNFOLLOW';
-const ACTIVITIES: ActivityKind[] = ['REELS', 'STORY', 'EXPLORE', 'PROFILE', 'FOLLOW_UNFOLLOW'];
+
+// A warm-up session runs as a scripted sequence of phases instead of picking
+// an activity at random each tick: watch some stories, then a burst of
+// reels, then browse explore, then follow a few profiles found there. Each
+// phase gets a share of one "cycle"; once all phases finish, the cycle
+// repeats from the top for as long as the session has time left.
+const CYCLE_BASE_MINUTES = 8;
+const PHASE_SHARES: { kind: ActivityKind; share: number }[] = [
+  { kind: 'STORY', share: 0.15 },
+  { kind: 'REELS', share: 0.40 },
+  { kind: 'EXPLORE', share: 0.25 },
+  { kind: 'FOLLOW_UNFOLLOW', share: 0.20 },
+];
+
+function buildCyclePhases(durationMin: number): { kind: ActivityKind; ms: number }[] {
+  const cycleMinutes = Math.min(durationMin, CYCLE_BASE_MINUTES);
+  const cycleMs = cycleMinutes * 60_000;
+  return PHASE_SHARES.map((p) => ({ kind: p.kind, ms: Math.round(p.share * cycleMs) }));
+}
 
 // Ids whose next shouldContinue() check should end the loop early (set by stopWarmup)
 const stoppedIds = new Set<string>();
@@ -54,10 +72,6 @@ function appendActivityLog(current: string, entry: ActivityLogEntry): string {
   }
   log.push(entry);
   return JSON.stringify(log.slice(-ACTIVITY_LOG_LIMIT));
-}
-
-function pickRandomActivity(rng: () => number = Math.random): ActivityKind {
-  return ACTIVITIES[Math.floor(rng() * ACTIVITIES.length)];
 }
 
 function shouldContinue(
@@ -186,6 +200,29 @@ async function runActivity(kind: ActivityKind, page: import('playwright').Page, 
 
 // ─── Orchestration ──────────────────────────────────────────────────────────
 
+async function establishSession(context: Awaited<ReturnType<typeof launchContext>>) {
+  const page = await context.newPage();
+  await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+  await sleep(randomBetween(1000, 2000));
+  await dismissOnetapPrompt(page);
+  await sleep(randomBetween(1000, 2000));
+  return page;
+}
+
+// Closes the headed context used to visually confirm login, then relaunches
+// the same on-disk profile headless — the now-confirmed session cookies
+// carry over, so the account stays logged in without the visible window.
+async function switchToHeadless(
+  oldContext: Awaited<ReturnType<typeof launchContext>>,
+  session: { browserProfilePath: string | null; storageStatePath: string | null; proxyUrl: string | null }
+): Promise<Awaited<ReturnType<typeof launchContext>>> {
+  await Promise.race([
+    oldContext.close(),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]).catch(() => {});
+  return launchContext(session, true, PROFILES_DIR);
+}
+
 async function runWarmupLoop(
   warmupId: string,
   session: { browserProfilePath: string | null; storageStatePath: string | null; proxyUrl: string | null },
@@ -194,37 +231,50 @@ async function runWarmupLoop(
 ): Promise<void> {
   let context: Awaited<ReturnType<typeof launchContext>> | null = null;
   try {
-    // TEMP: visible browser for manual review during testing — revert to `true` (headless) before merging.
+    // Start headed so the first phase's login/activity can be visually
+    // confirmed, then switch to headless once that phase completes.
     context = await launchContext(session, false, PROFILES_DIR);
-    const page = await context.newPage();
+    let page = await establishSession(context);
 
-    // Establish the session before any activity: load the root page once and
-    // dismiss the "Continue as <username>" interstitial if Instagram shows it.
-    await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
-    await sleep(randomBetween(1000, 2000));
-    await dismissOnetapPrompt(page);
-    await sleep(randomBetween(1000, 2000));
+    const phases = buildCyclePhases(durationMin);
+    let firstCycle = true;
+    let switchedToHeadless = false;
+    let endedEarly = false;
 
-    while (shouldContinue({ startedAt, durationMin }, new Date(), stoppedIds.has(warmupId))) {
-      const challenged = await detectChallenge(page);
-      if (challenged) {
-        await prisma.warmupSession.update({
-          where: { id: warmupId },
-          data: { status: 'FAILED', endedAt: new Date() },
-        }).catch(() => {});
-        break;
+    outer: while (shouldContinue({ startedAt, durationMin }, new Date(), stoppedIds.has(warmupId))) {
+      for (const phase of phases) {
+        const phaseEndsAt = Date.now() + phase.ms;
+        while (Date.now() < phaseEndsAt && shouldContinue({ startedAt, durationMin }, new Date(), stoppedIds.has(warmupId))) {
+          const challenged = await detectChallenge(page);
+          if (challenged) {
+            await prisma.warmupSession.update({
+              where: { id: warmupId },
+              data: { status: 'FAILED', endedAt: new Date() },
+            }).catch(() => {});
+            endedEarly = true;
+            break;
+          }
+
+          const detail = await runActivity(phase.kind, page, warmupId);
+
+          const current = await prisma.warmupSession.findUnique({ where: { id: warmupId } });
+          if (current) {
+            const nextLog = appendActivityLog(current.activityLog, { time: new Date().toISOString(), action: phase.kind, detail });
+            await prisma.warmupSession.update({ where: { id: warmupId }, data: { activityLog: nextLog } }).catch(() => {});
+          }
+
+          await sleep(randomBetween(5000, 20000));
+        }
+
+        if (endedEarly) break outer;
+
+        if (firstCycle && !switchedToHeadless && phase.kind === 'STORY') {
+          context = await switchToHeadless(context, session);
+          page = await establishSession(context);
+          switchedToHeadless = true;
+        }
       }
-
-      const kind = pickRandomActivity();
-      const detail = await runActivity(kind, page, warmupId);
-
-      const current = await prisma.warmupSession.findUnique({ where: { id: warmupId } });
-      if (current) {
-        const nextLog = appendActivityLog(current.activityLog, { time: new Date().toISOString(), action: kind, detail });
-        await prisma.warmupSession.update({ where: { id: warmupId }, data: { activityLog: nextLog } }).catch(() => {});
-      }
-
-      await sleep(randomBetween(5000, 20000));
+      firstCycle = false;
     }
 
     // Loop exited naturally (duration elapsed) or via stop signal — only
@@ -298,7 +348,7 @@ async function stopWarmup(warmupSessionId: string): Promise<{ success: true } | 
 
 export {
   appendActivityLog,
-  pickRandomActivity,
+  buildCyclePhases,
   shouldContinue,
   decideFollowAction,
   dismissOnetapPrompt,
