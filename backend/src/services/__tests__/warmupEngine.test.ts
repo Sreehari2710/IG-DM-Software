@@ -7,7 +7,15 @@ vi.mock('../../lib/prisma.js', () => ({
   default: { warmupSession: { updateMany } },
 }));
 
-import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, dismissOnetapPrompt } from '../warmupEngine.js';
+vi.mock('../humanActions.js', () => ({
+  sleep: vi.fn().mockResolvedValue(undefined),
+  randomBetween: () => 1,
+  humanScroll: vi.fn().mockResolvedValue(undefined),
+  humanClick: vi.fn().mockResolvedValue(false),
+  detectChallenge: vi.fn().mockResolvedValue(false),
+}));
+
+import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, dismissOnetapPrompt, runReelsActivity } from '../warmupEngine.js';
 
 describe('appendActivityLog', () => {
   it('adds the new entry and keeps only the most recent 50', () => {
@@ -95,6 +103,26 @@ describe('dismissOnetapPrompt', () => {
     const clicked = await dismissOnetapPrompt(page, click);
     expect(click).not.toHaveBeenCalled();
     expect(clicked).toBe(false);
+  });
+});
+
+describe('runReelsActivity', () => {
+  function fakePage() {
+    return { goto: vi.fn().mockResolvedValue(undefined) } as any;
+  }
+
+  it('likes the reel only when the random roll falls within the like probability', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.1);
+    expect(click).toHaveBeenCalledWith(expect.anything(), 'svg[aria-label="Like"]');
+    expect(detail).toBe('liked a reel');
+  });
+
+  it('does not attempt to like outside the like probability window, most of the time', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.9);
+    expect(click).not.toHaveBeenCalled();
+    expect(detail).toBe('scrolled through reels');
   });
 });
 

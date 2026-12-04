@@ -493,7 +493,7 @@ export default function Dashboard() {
                           </label>
                         ))}
                       </div>
-                      <span className="form-hint">Pick which activities should run during warm-up</span>
+                      <span className="form-hint">Pick which activities should run during warm-up. Liking is a random part of Reels (not every reel, no separate toggle).</span>
                     </div>
                     <button className="btn btn-primary" disabled={!session || campaignActive || warmupBusy || warmupActivities.length === 0}
                       onClick={startWarmup}>

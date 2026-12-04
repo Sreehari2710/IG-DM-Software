@@ -97,15 +97,25 @@ async function recoverStaleWarmups(): Promise<void> {
 // human-like interaction, returning a short detail string for the log.
 // A failure here ends the tick, not the whole warm-up session.
 
-async function runReelsActivity(page: import('playwright').Page): Promise<string> {
+// A reel is liked roughly 1 in 4 times, not on every view: liking is a
+// random sub-activity of REELS, never a guaranteed or separately
+// selectable step, so the behavior reads as human browsing rather than
+// mechanically liking every reel watched.
+const REEL_LIKE_PROBABILITY = 0.25;
+
+async function runReelsActivity(
+  page: import('playwright').Page,
+  click = humanClick,
+  random: () => number = Math.random
+): Promise<string> {
   try {
     await page.goto('https://www.instagram.com/reels/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await sleep(randomBetween(1000, 2000));
     await humanScroll(page);
-    if (Math.random() < 0.5) {
+    if (random() < REEL_LIKE_PROBABILITY) {
       // Exact match: an aria-label of "Unlike" means the reel is already
       // liked, and `*="Like"` would otherwise also match that button.
-      const liked = await humanClick(page, 'svg[aria-label="Like"]').catch(() => false);
+      const liked = await click(page, 'svg[aria-label="Like"]').catch(() => false);
       return liked ? 'liked a reel' : 'scrolled through reels (no like button found)';
     }
     return 'scrolled through reels';
@@ -338,6 +348,7 @@ export {
   buildCyclePhases,
   shouldContinue,
   dismissOnetapPrompt,
+  runReelsActivity,
   recoverStaleWarmups,
   runWarmupLoop,
   startWarmup,
