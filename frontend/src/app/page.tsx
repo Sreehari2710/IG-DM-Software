@@ -5,7 +5,8 @@ import axios from 'axios';
 import {
   LayoutDashboard, Send, MessageSquare, Settings, LogOut,
   Instagram, Play, Pause, XCircle, Plus, RefreshCw,
-  CheckCircle2, AlertCircle, Clock, Activity, Globe, Loader2, X, ExternalLink
+  CheckCircle2, AlertCircle, Clock, Activity, Globe, Loader2, X, ExternalLink,
+  Sparkles, Square
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -25,6 +26,15 @@ type Campaign = {
 };
 type User = { id: string; name: string; email: string };
 type Session = { id: string; username: string; proxyUrl?: string };
+type WarmupActivity = { time: string; action: string; detail: string };
+type WarmupStatus = {
+  active: boolean;
+  warmupSessionId?: string;
+  status?: string;
+  startedAt?: string;
+  durationMin?: number;
+  activityLog?: WarmupActivity[];
+};
 
 // ─── API base resolver ────────────────────────────────────────────────────────
 let API = 'http://127.0.0.1:5000';
@@ -55,7 +65,7 @@ export default function Dashboard() {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [tab, setTab] = useState<'dashboard' | 'dm' | 'comment' | 'settings'>('dashboard');
+  const [tab, setTab] = useState<'dashboard' | 'dm' | 'comment' | 'warmup' | 'settings'>('dashboard');
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [showNewCampaign, setShowNewCampaign] = useState(false);
@@ -75,6 +85,11 @@ export default function Dashboard() {
   // Settings form
   const [settings, setSettings] = useState({ delayMin: 8, delayMax: 20, hourlyLimit: 15 });
   const [settingsSaved, setSettingsSaved] = useState(false);
+
+  // Warm-up
+  const [warmup, setWarmup] = useState<WarmupStatus | null>(null);
+  const [warmupDuration, setWarmupDuration] = useState(10);
+  const [warmupBusy, setWarmupBusy] = useState(false);
 
   // ── Bootstrap ──────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -119,8 +134,16 @@ export default function Dashboard() {
         axios.get(`${API}/api/settings/${uid}`),
       ]);
       setCampaigns(campRes.data);
-      setSession(sessRes.data.connected ? sessRes.data.session : null);
+      const connectedSession = sessRes.data.connected ? sessRes.data.session : null;
+      setSession(connectedSession);
       setSettings(setRes.data);
+
+      if (connectedSession) {
+        const warmupRes = await axios.get(`${API}/api/warmup/status/${connectedSession.id}`);
+        setWarmup(warmupRes.data);
+      } else {
+        setWarmup(null);
+      }
     } catch (e) { console.error(e); }
     finally { if (!silent) setLoading(false); }
   }, []);
@@ -217,6 +240,26 @@ export default function Dashboard() {
     if (user) fetchAll(user.id, true);
   };
 
+  const startWarmup = async () => {
+    if (!user || !session) return;
+    setWarmupBusy(true);
+    try {
+      await axios.post(`${API}/api/warmup/start`, { userId: user.id, sessionId: session.id, durationMin: warmupDuration });
+      await fetchAll(user.id, true);
+    } catch (e) { console.error(e); }
+    finally { setWarmupBusy(false); }
+  };
+
+  const stopWarmup = async () => {
+    if (!user || !warmup?.warmupSessionId) return;
+    setWarmupBusy(true);
+    try {
+      await axios.post(`${API}/api/warmup/stop`, { warmupSessionId: warmup.warmupSessionId });
+      await fetchAll(user.id, true);
+    } catch (e) { console.error(e); }
+    finally { setWarmupBusy(false); }
+  };
+
   const saveSettings = async () => {
     if (!user) return;
     await axios.patch(`${API}/api/settings/${user.id}`, settings);
@@ -233,6 +276,7 @@ export default function Dashboard() {
   const totalDone = campaigns.reduce((a, c) => a + c.done, 0);
   const totalFailed = campaigns.reduce((a, c) => a + c.failed, 0);
   const running = campaigns.filter(c => c.status === 'RUNNING').length;
+  const campaignActive = campaigns.some(c => c.status === 'RUNNING' || c.status === 'QUEUED');
 
   if (loading && !campaigns.length) {
     return (
@@ -247,6 +291,7 @@ export default function Dashboard() {
     { key:'dashboard', icon:<LayoutDashboard size={17}/>, label:'Dashboard' },
     { key:'dm',        icon:<Send size={17}/>,            label:'DM Bot' },
     { key:'comment',   icon:<MessageSquare size={17}/>,   label:'Comment Bot' },
+    { key:'warmup',    icon:<Sparkles size={17}/>,        label:'Warm Up' },
     { key:'settings',  icon:<Settings size={17}/>,        label:'Settings' },
   ];
 
@@ -301,6 +346,7 @@ export default function Dashboard() {
               {tab === 'dashboard' && 'Dashboard'}
               {tab === 'dm' && 'DM Bot'}
               {tab === 'comment' && 'Comment Bot'}
+              {tab === 'warmup' && 'Warm Up'}
               {tab === 'settings' && 'Settings'}
             </div>
             <div className="topbar-subtitle">Welcome back, {user?.name}</div>
@@ -308,7 +354,8 @@ export default function Dashboard() {
           <div className="topbar-actions">
             <button className="btn btn-ghost" onClick={() => user && fetchAll(user.id)}><RefreshCw size={15}/></button>
             {(tab === 'dm' || tab === 'comment') && (
-              <button className="btn btn-primary" onClick={() => { setShowNewCampaign(true); setForm(f=>({...f, type: tab === 'dm' ? 'DM' : 'COMMENT'})); }}>
+              <button className="btn btn-primary" disabled={!!warmup?.active}
+                onClick={() => { setShowNewCampaign(true); setForm(f=>({...f, type: tab === 'dm' ? 'DM' : 'COMMENT'})); }}>
                 <Plus size={15}/> New Campaign
               </button>
             )}
@@ -359,6 +406,11 @@ export default function Dashboard() {
                   <div className="card-subtitle">Click a campaign row to see comment breakdown and retry options</div>
                 </div>
               </div>
+              {warmup?.active && (
+                <div className="auth-error" style={{marginBottom:16}}>
+                  Warm-up is running on this account — stop it from the Warm Up tab before starting a campaign.
+                </div>
+              )}
               {campaigns.filter(c => c.type === (tab === 'dm' ? 'DM' : 'COMMENT')).length === 0
                 ? <div className="empty-state">
                     {tab === 'dm' ? <Send size={40}/> : <MessageSquare size={40}/>}
@@ -367,6 +419,76 @@ export default function Dashboard() {
                   </div>
                 : <CampaignTable campaigns={campaigns.filter(c => c.type === (tab==='dm'?'DM':'COMMENT'))} onAction={campaignAction} onSelect={setSelectedCampaignId}/>
               }
+            </div>
+          )}
+
+          {/* ── Warm Up Tab ───────────────────────────────────────────────── */}
+          {tab === 'warmup' && (
+            <div style={{maxWidth:640}}>
+              <div className="card">
+                <div className="card-header">
+                  <div>
+                    <div className="card-title">Account Warm-up</div>
+                    <div className="card-subtitle">Scrolls reels, views stories, browses explore, and visits/follows random profiles to look like a human before you run campaigns.</div>
+                  </div>
+                </div>
+
+                {!session && <div className="auth-error">⚠️ Connect your Instagram account first.</div>}
+                {campaignActive && (
+                  <div className="auth-error">A DM/Comment campaign is running — stop it before warming up.</div>
+                )}
+
+                {!warmup?.active ? (
+                  <>
+                    <div className="form-group">
+                      <label className="form-label">Duration: <b>{warmupDuration} min</b></label>
+                      <input type="range" min={1} max={60} value={warmupDuration}
+                        onChange={e => setWarmupDuration(+e.target.value)}/>
+                      <span className="form-hint">How long the account should warm up for</span>
+                    </div>
+                    <button className="btn btn-primary" disabled={!session || campaignActive || warmupBusy}
+                      onClick={startWarmup}>
+                      {warmupBusy ? <><Loader2 size={14} className="pulse"/> Starting...</> : <><Play size={14}/> Start Warm-up</>}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)', marginBottom: 16 }}>
+                      <div className="stat-card" style={{ padding: 12 }}>
+                        <div className="stat-value" style={{ fontSize: 20 }}>
+                          {warmup.startedAt && warmup.durationMin != null
+                            ? Math.max(0, Math.ceil(warmup.durationMin - (Date.now() - new Date(warmup.startedAt).getTime()) / 60000))
+                            : '—'} min
+                        </div>
+                        <div className="stat-label">Time Remaining</div>
+                      </div>
+                      <div className="stat-card" style={{ padding: 12 }}>
+                        <div className="stat-value" style={{ fontSize: 20 }}><StatusBadge status={warmup.status || 'RUNNING'}/></div>
+                        <div className="stat-label">Status</div>
+                      </div>
+                    </div>
+                    <button className="btn btn-danger" disabled={warmupBusy} onClick={stopWarmup}>
+                      {warmupBusy ? <><Loader2 size={14} className="pulse"/> Stopping...</> : <><Square size={14}/> Stop Warm-up</>}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div className="card" style={{marginTop:16}}>
+                <div className="card-header"><div className="card-title">Activity Log</div></div>
+                <div style={{maxHeight:280, overflowY:'auto'}}>
+                  {!warmup?.activityLog || warmup.activityLog.length === 0
+                    ? <div className="empty-state"><Clock size={32}/><p>No activity yet.</p></div>
+                    : [...warmup.activityLog].reverse().map((a, i) => (
+                        <div key={i} style={{display:'flex', justifyContent:'space-between', gap:12, padding:'8px 0', borderBottom:'1px solid var(--border)', fontSize:13}}>
+                          <span style={{fontWeight:600}}>{a.action}</span>
+                          <span style={{flex:1, color:'var(--text-muted)'}}>{a.detail}</span>
+                          <span style={{color:'var(--text-muted)', fontSize:11, whiteSpace:'nowrap'}}>{new Date(a.time).toLocaleTimeString()}</span>
+                        </div>
+                      ))
+                  }
+                </div>
+              </div>
             </div>
           )}
 
