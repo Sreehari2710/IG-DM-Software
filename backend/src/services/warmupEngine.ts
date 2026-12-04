@@ -21,6 +21,11 @@ type ActivityKind = 'REELS' | 'STORY' | 'EXPLORE' | 'PROFILE' | 'FOLLOW_UNFOLLOW
 // reels, then browse explore, then follow a few profiles found there. Each
 // phase gets a share of one "cycle"; once all phases finish, the cycle
 // repeats from the top for as long as the session has time left.
+// TEMP DEBUG: isolate FOLLOW_UNFOLLOW only, and skip the headless switch, to
+// diagnose the follow-button selector live. Set back to false to restore the
+// normal full phase sequence and the headed->headless switch.
+const DEBUG_FOLLOW_ONLY_HEADED = true;
+
 const CYCLE_BASE_MINUTES = 8;
 const PHASE_SHARES: { kind: ActivityKind; share: number }[] = [
   { kind: 'STORY', share: 0.15 },
@@ -162,10 +167,12 @@ async function runFollowUnfollowActivity(page: import('playwright').Page, warmup
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       await sleep(randomBetween(1000, 2000));
       // Exact match: avoid matching "Follow" while looking for "Following".
-      const openedConfirm = await humanClick(page, 'button:text-is("Following")').catch(() => false);
+      // Not scoped to a <button> tag: Instagram renders this as a div/span
+      // with role="button", not a literal <button> element.
+      const openedConfirm = await humanClick(page, ':text-is("Following")').catch(() => false);
       if (!openedConfirm) return 'tried to unfollow a profile warm-up had followed, but the button was gone';
       await sleep(randomBetween(500, 1000));
-      const confirmed = await humanClick(page, 'button:text-is("Unfollow")').catch(() => false);
+      const confirmed = await humanClick(page, ':text-is("Unfollow")').catch(() => false);
       if (!confirmed) return 'opened unfollow confirmation but could not confirm it';
       followed.delete(target);
       followedByWarmup.set(warmupId, followed);
@@ -178,7 +185,8 @@ async function runFollowUnfollowActivity(page: import('playwright').Page, warmup
     if (!visited) return 'no profile link found to follow';
     await sleep(randomBetween(1500, 2500));
     // Exact match: avoid matching "Following" while looking for "Follow".
-    const followedNow = await humanClick(page, 'button:text-is("Follow")').catch(() => false);
+    // Not scoped to a <button> tag — see the unfollow case above.
+    const followedNow = await humanClick(page, ':text-is("Follow")').catch(() => false);
     if (!followedNow) return 'visited a profile but did not follow (already following, or no Follow button)';
     followed.add(page.url());
     followedByWarmup.set(warmupId, followed);
@@ -236,7 +244,9 @@ async function runWarmupLoop(
     context = await launchContext(session, false, PROFILES_DIR);
     let page = await establishSession(context);
 
-    const phases = buildCyclePhases(durationMin);
+    const phases = DEBUG_FOLLOW_ONLY_HEADED
+      ? [{ kind: 'FOLLOW_UNFOLLOW' as ActivityKind, ms: durationMin * 60_000 }]
+      : buildCyclePhases(durationMin);
     let firstCycle = true;
     let switchedToHeadless = false;
     let endedEarly = false;
@@ -268,7 +278,7 @@ async function runWarmupLoop(
 
         if (endedEarly) break outer;
 
-        if (firstCycle && !switchedToHeadless && phase.kind === 'STORY') {
+        if (!DEBUG_FOLLOW_ONLY_HEADED && firstCycle && !switchedToHeadless && phase.kind === 'STORY') {
           context = await switchToHeadless(context, session);
           page = await establishSession(context);
           switchedToHeadless = true;
