@@ -14,11 +14,16 @@ export const startWarmupHandler = async (req: Request, res: Response): Promise<v
     res.status(400).json({ error: 'userId, sessionId, and durationMin are required' });
     return;
   }
+  if (typeof durationMin !== 'number' || !Number.isInteger(durationMin) || durationMin <= 0 || durationMin > 180) {
+    res.status(400).json({ error: 'durationMin must be a whole number of minutes between 1 and 180' });
+    return;
+  }
 
   try {
     const result = await startWarmup(userId, sessionId, durationMin);
     if ('error' in result) {
-      res.status(409).json({ error: result.error });
+      const isBusy = result.error.includes('running') || result.error.includes('finishing');
+      res.status(isBusy ? 409 : 400).json({ error: result.error });
       return;
     }
     res.status(201).json(result);
@@ -31,6 +36,11 @@ export const startWarmupHandler = async (req: Request, res: Response): Promise<v
 // ─── Stop Warm-up ────────────────────────────────────────────────────────────
 export const stopWarmupHandler = async (req: Request, res: Response): Promise<void> => {
   const { warmupSessionId } = req.body as { warmupSessionId: string };
+
+  if (!warmupSessionId) {
+    res.status(400).json({ error: 'warmupSessionId is required' });
+    return;
+  }
 
   try {
     const result = await stopWarmup(warmupSessionId);

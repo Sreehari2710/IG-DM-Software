@@ -90,6 +90,7 @@ export default function Dashboard() {
   const [warmup, setWarmup] = useState<WarmupStatus | null>(null);
   const [warmupDuration, setWarmupDuration] = useState(10);
   const [warmupBusy, setWarmupBusy] = useState(false);
+  const [warmupError, setWarmupError] = useState<string | null>(null);
 
   // ── Bootstrap ──────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -243,20 +244,28 @@ export default function Dashboard() {
   const startWarmup = async () => {
     if (!user || !session) return;
     setWarmupBusy(true);
+    setWarmupError(null);
     try {
       await axios.post(`${API}/api/warmup/start`, { userId: user.id, sessionId: session.id, durationMin: warmupDuration });
       await fetchAll(user.id, true);
-    } catch (e) { console.error(e); }
+    } catch (e: any) {
+      console.error(e);
+      setWarmupError(e?.response?.data?.error || 'Failed to start warm-up.');
+    }
     finally { setWarmupBusy(false); }
   };
 
   const stopWarmup = async () => {
     if (!user || !warmup?.warmupSessionId) return;
     setWarmupBusy(true);
+    setWarmupError(null);
     try {
       await axios.post(`${API}/api/warmup/stop`, { warmupSessionId: warmup.warmupSessionId });
       await fetchAll(user.id, true);
-    } catch (e) { console.error(e); }
+    } catch (e: any) {
+      console.error(e);
+      setWarmupError(e?.response?.data?.error || 'Failed to stop warm-up.');
+    }
     finally { setWarmupBusy(false); }
   };
 
@@ -437,9 +446,16 @@ export default function Dashboard() {
                 {campaignActive && (
                   <div className="auth-error">A DM/Comment campaign is running — stop it before warming up.</div>
                 )}
+                {warmupError && <div className="auth-error">{warmupError}</div>}
 
                 {!warmup?.active ? (
                   <>
+                    {warmup?.status && (warmup.status === 'FAILED' || warmup.status === 'COMPLETED' || warmup.status === 'STOPPED') && (
+                      <div className="stat-card" style={{ padding: 12, marginBottom: 16 }}>
+                        <div className="stat-value" style={{ fontSize: 20 }}><StatusBadge status={warmup.status}/></div>
+                        <div className="stat-label">Last Warm-up</div>
+                      </div>
+                    )}
                     <div className="form-group">
                       <label className="form-label">Duration: <b>{warmupDuration} min</b></label>
                       <input type="range" min={1} max={60} value={warmupDuration}

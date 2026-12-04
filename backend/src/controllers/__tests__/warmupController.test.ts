@@ -34,14 +34,44 @@ describe('startWarmupHandler', () => {
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith({ error: 'Warm-up is currently running on this account.' });
   });
+
+  it('returns 400, not 409, when the engine reports the session was not found', async () => {
+    startWarmup.mockResolvedValue({ error: 'Instagram session not found.' });
+    const res = mockRes();
+    await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 10 } } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('returns 400 without calling the engine when durationMin is not a positive whole number', async () => {
+    const res = mockRes();
+    await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 1.5 } } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(startWarmup).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 without calling the engine when durationMin exceeds the allowed range', async () => {
+    const res = mockRes();
+    await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 500 } } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(startWarmup).not.toHaveBeenCalled();
+  });
 });
 
 describe('stopWarmupHandler', () => {
+  beforeEach(() => stopWarmup.mockReset());
+
   it('returns 404 when the engine reports the session was not found', async () => {
     stopWarmup.mockResolvedValue({ error: 'Warm-up session not found.' });
     const res = mockRes();
     await stopWarmupHandler({ body: { warmupSessionId: 'missing' } } as any, res);
     expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  it('returns 400 without calling the engine when warmupSessionId is missing', async () => {
+    const res = mockRes();
+    await stopWarmupHandler({ body: {} } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(stopWarmup).not.toHaveBeenCalled();
   });
 });
 
