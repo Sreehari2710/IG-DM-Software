@@ -30,10 +30,13 @@ async function humanScroll(page: import('playwright').Page): Promise<void> {
   await sleep(randomBetween(300, 700));
 }
 
-// Random mouse wiggle before clicking
-async function humanClick(page: import('playwright').Page, selector: string): Promise<void> {
+// Random mouse wiggle before clicking. Returns whether an element was
+// actually found and clicked, so callers can log what really happened.
+async function humanClick(page: import('playwright').Page, selector: string): Promise<boolean> {
   const el = page.locator(selector).first();
-  await el.scrollIntoViewIfNeeded();
+  const count = await el.count().catch(() => 0);
+  if (count === 0) return false;
+  await el.scrollIntoViewIfNeeded().catch(() => {});
   const box = await el.boundingBox();
   if (box) {
     const x = box.x + box.width / 2 + randomBetween(-5, 5);
@@ -46,6 +49,7 @@ async function humanClick(page: import('playwright').Page, selector: string): Pr
   } else {
     await el.click();
   }
+  return true;
 }
 
 // Detect CAPTCHA / login wall

@@ -7,7 +7,7 @@ vi.mock('../../lib/prisma.js', () => ({
   default: { warmupSession: { updateMany } },
 }));
 
-import { appendActivityLog, pickRandomActivity, shouldContinue, recoverStaleWarmups } from '../warmupEngine.js';
+import { appendActivityLog, pickRandomActivity, shouldContinue, recoverStaleWarmups, decideFollowAction } from '../warmupEngine.js';
 
 describe('appendActivityLog', () => {
   it('adds the new entry and keeps only the most recent 50', () => {
@@ -45,6 +45,22 @@ describe('shouldContinue', () => {
     const startedAt = new Date('2026-01-01T00:00:00Z');
     const now = new Date('2026-01-01T00:01:00Z');
     expect(shouldContinue({ startedAt, durationMin: 10 }, now, true)).toBe(false);
+  });
+});
+
+describe('decideFollowAction', () => {
+  it('always follows when nothing has been followed yet (never unfollows a pre-existing account)', () => {
+    for (let i = 0; i < 50; i++) {
+      expect(decideFollowAction(0, Math.random)).toBe('FOLLOW');
+    }
+  });
+
+  it('only unfollows accounts warm-up itself followed, so it can unfollow once something is tracked', () => {
+    expect(decideFollowAction(2, () => 0.9)).toBe('UNFOLLOW');
+  });
+
+  it('can still choose to follow another account even when some are already tracked', () => {
+    expect(decideFollowAction(2, () => 0.0)).toBe('FOLLOW');
   });
 });
 

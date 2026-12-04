@@ -20,6 +20,15 @@ const ACTIVITIES: ActivityKind[] = ['REELS', 'STORY', 'EXPLORE', 'PROFILE', 'FOL
 // Ids whose next shouldContinue() check should end the loop early (set by stopWarmup)
 const stoppedIds = new Set<string>();
 
+// Profile URLs each warm-up session has itself followed, so unfollow only
+// ever targets accounts warm-up followed, never a pre-existing follow.
+const followedByWarmup = new Map<string, Set<string>>();
+
+function decideFollowAction(followedCount: number, rng: () => number = Math.random): 'FOLLOW' | 'UNFOLLOW' {
+  if (followedCount === 0) return 'FOLLOW';
+  return rng() < 0.3 ? 'FOLLOW' : 'UNFOLLOW';
+}
+
 type ActivityLogEntry = { time: string; action: string; detail: string };
 
 const ACTIVITY_LOG_LIMIT = 50;
@@ -70,8 +79,10 @@ async function runReelsActivity(page: import('playwright').Page): Promise<string
     await sleep(randomBetween(1000, 2000));
     await humanScroll(page);
     if (Math.random() < 0.5) {
-      await humanClick(page, 'svg[aria-label*="Like" i]').catch(() => {});
-      return 'liked a reel';
+      // Exact match: an aria-label of "Unlike" means the reel is already
+      // liked, and `*="Like"` would otherwise also match that button.
+      const liked = await humanClick(page, 'svg[aria-label="Like"]').catch(() => false);
+      return liked ? 'liked a reel' : 'scrolled through reels (no like button found)';
     }
     return 'scrolled through reels';
   } catch (err) {
@@ -83,9 +94,9 @@ async function runStoryActivity(page: import('playwright').Page): Promise<string
   try {
     await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await sleep(randomBetween(1000, 2000));
-    await humanClick(page, 'canvas, [aria-label*="Story" i]').catch(() => {});
+    const opened = await humanClick(page, 'canvas, [aria-label*="Story" i]').catch(() => false);
     await sleep(randomBetween(2000, 4000));
-    return 'viewed a story';
+    return opened ? 'viewed a story' : 'no story found to view';
   } catch (err) {
     return `failed: ${String(err)}`;
   }
@@ -106,39 +117,58 @@ async function runProfileActivity(page: import('playwright').Page): Promise<stri
   try {
     await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await sleep(randomBetween(1000, 2000));
-    await humanClick(page, 'a[href^="/"][role="link"]').catch(() => {});
+    const visited = await humanClick(page, 'main a[href^="/"][role="link"]').catch(() => false);
     await sleep(randomBetween(1500, 3000));
     await humanScroll(page);
-    return 'visited a profile';
+    return visited ? 'visited a profile' : 'no profile link found to visit';
   } catch (err) {
     return `failed: ${String(err)}`;
   }
 }
 
-async function runFollowUnfollowActivity(page: import('playwright').Page): Promise<string> {
+async function runFollowUnfollowActivity(page: import('playwright').Page, warmupId: string): Promise<string> {
   try {
+    const followed = followedByWarmup.get(warmupId) ?? new Set<string>();
+    const action = decideFollowAction(followed.size);
+
+    if (action === 'UNFOLLOW') {
+      const target = followed.values().next().value as string;
+      await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await sleep(randomBetween(1000, 2000));
+      // Exact match: avoid matching "Follow" while looking for "Following".
+      const openedConfirm = await humanClick(page, 'button:text-is("Following")').catch(() => false);
+      if (!openedConfirm) return 'tried to unfollow a profile warm-up had followed, but the button was gone';
+      await sleep(randomBetween(500, 1000));
+      const confirmed = await humanClick(page, 'button:text-is("Unfollow")').catch(() => false);
+      if (!confirmed) return 'opened unfollow confirmation but could not confirm it';
+      followed.delete(target);
+      followedByWarmup.set(warmupId, followed);
+      return 'unfollowed a profile warm-up had followed';
+    }
+
     await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await sleep(randomBetween(1000, 2000));
-    await humanClick(page, 'a[href^="/"][role="link"]').catch(() => {});
+    const visited = await humanClick(page, 'main a[href^="/"][role="link"]').catch(() => false);
+    if (!visited) return 'no profile link found to follow';
     await sleep(randomBetween(1500, 2500));
-    if (Math.random() < 0.3) {
-      await humanClick(page, 'button:has-text("Follow")').catch(() => {});
-      return 'followed a profile';
-    }
-    await humanClick(page, 'button:has-text("Following")').catch(() => {});
-    return 'unfollowed a profile';
+    // Exact match: avoid matching "Following" while looking for "Follow".
+    const followedNow = await humanClick(page, 'button:text-is("Follow")').catch(() => false);
+    if (!followedNow) return 'visited a profile but did not follow (already following, or no Follow button)';
+    followed.add(page.url());
+    followedByWarmup.set(warmupId, followed);
+    return 'followed a profile';
   } catch (err) {
     return `failed: ${String(err)}`;
   }
 }
 
-async function runActivity(kind: ActivityKind, page: import('playwright').Page): Promise<string> {
+async function runActivity(kind: ActivityKind, page: import('playwright').Page, warmupId: string): Promise<string> {
   switch (kind) {
     case 'REELS': return runReelsActivity(page);
     case 'STORY': return runStoryActivity(page);
     case 'EXPLORE': return runExploreActivity(page);
     case 'PROFILE': return runProfileActivity(page);
-    case 'FOLLOW_UNFOLLOW': return runFollowUnfollowActivity(page);
+    case 'FOLLOW_UNFOLLOW': return runFollowUnfollowActivity(page, warmupId);
   }
 }
 
@@ -166,7 +196,7 @@ async function runWarmupLoop(
       }
 
       const kind = pickRandomActivity();
-      const detail = await runActivity(kind, page);
+      const detail = await runActivity(kind, page, warmupId);
 
       const current = await prisma.warmupSession.findUnique({ where: { id: warmupId } });
       if (current) {
@@ -195,6 +225,7 @@ async function runWarmupLoop(
     }).catch(() => {});
   } finally {
     stoppedIds.delete(warmupId);
+    followedByWarmup.delete(warmupId);
     if (context) {
       await Promise.race([
         context.close(),
@@ -238,6 +269,9 @@ async function stopWarmup(warmupSessionId: string): Promise<{ success: true } | 
   if (!warmup) {
     return { error: 'Warm-up session not found.' };
   }
+  if (warmup.status !== 'RUNNING') {
+    return { error: 'Warm-up session is not running.' };
+  }
   stoppedIds.add(warmupSessionId);
   return { success: true };
 }
@@ -246,7 +280,9 @@ export {
   appendActivityLog,
   pickRandomActivity,
   shouldContinue,
+  decideFollowAction,
   recoverStaleWarmups,
+  runWarmupLoop,
   startWarmup,
   stopWarmup,
 };
