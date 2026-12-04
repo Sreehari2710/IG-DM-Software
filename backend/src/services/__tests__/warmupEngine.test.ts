@@ -217,19 +217,37 @@ describe('runStoryActivity', () => {
 
 describe('runExploreActivity', () => {
   function fakePage() {
-    return { goto: vi.fn().mockResolvedValue(undefined) } as any;
+    return {
+      goto: vi.fn().mockResolvedValue(undefined),
+      mouse: { wheel: vi.fn().mockResolvedValue(undefined) },
+    } as any;
   }
 
   it('navigates to /explore/ on the first tick of a phase', async () => {
     const page = fakePage();
-    await runExploreActivity(page, true);
+    await runExploreActivity(page, true, () => 0);
     expect(page.goto).toHaveBeenCalledWith('https://www.instagram.com/explore/', expect.anything());
   });
 
   it('does not re-navigate on later ticks, just keeps scrolling the loaded grid', async () => {
     const page = fakePage();
-    await runExploreActivity(page, false);
+    await runExploreActivity(page, false, () => 0);
     expect(page.goto).not.toHaveBeenCalled();
+  });
+
+  it('scrolls in a burst of several flicks per tick instead of one scroll that bounces back', async () => {
+    const page = fakePage();
+    await runExploreActivity(page, false, () => 0.99); // top of range -> max flicks (4)
+    expect(page.mouse.wheel).toHaveBeenCalledTimes(4);
+    for (const [, amount] of page.mouse.wheel.mock.calls) {
+      expect(amount).toBeGreaterThan(0); // every flick scrolls downward, never back up
+    }
+  });
+
+  it('never scrolls backward (no negative wheel delta)', async () => {
+    const page = fakePage();
+    await runExploreActivity(page, false, () => 0);
+    expect(page.mouse.wheel.mock.calls.every(([, amount]: [number, number]) => amount > 0)).toBe(true);
   });
 });
 

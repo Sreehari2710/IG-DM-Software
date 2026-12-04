@@ -192,7 +192,11 @@ async function runStoryActivity(
   }
 }
 
-async function runExploreActivity(page: import('playwright').Page, navigate = true): Promise<string> {
+async function runExploreActivity(
+  page: import('playwright').Page,
+  navigate = true,
+  random: () => number = Math.random
+): Promise<string> {
   try {
     if (navigate) {
       // Only navigate to /explore/ the first tick of this phase occurrence;
@@ -201,10 +205,16 @@ async function runExploreActivity(page: import('playwright').Page, navigate = tr
       await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
       await sleep(randomBetween(1000, 2000));
     }
-    // Two scroll passes per tick so the grid actually advances at a
-    // noticeable pace instead of inching down.
-    await humanScroll(page);
-    await humanScroll(page);
+    // A real person scrolls a feed in a quick burst of a few flicks, each
+    // moving the page a noticeable amount with only a brief pause between -
+    // not one scroll immediately undone by scrolling back up a little
+    // (what humanScroll does for a single deliberate action elsewhere),
+    // which is what made this read as stuck/jittery instead of alive.
+    const flicks = 2 + Math.floor(random() * 3); // 2-4 flicks per tick
+    for (let i = 0; i < flicks; i++) {
+      await page.mouse.wheel(0, randomBetween(300, 650));
+      await sleep(randomBetween(250, 700));
+    }
     return 'browsed explore';
   } catch (err) {
     return `failed: ${String(err)}`;
