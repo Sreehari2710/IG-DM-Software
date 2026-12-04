@@ -168,7 +168,11 @@ export async function startWorker(): Promise<void> {
     console.error('[Worker] Failed to recover stuck running jobs:', err);
   }
 
-  await recoverStaleWarmups();
+  try {
+    await recoverStaleWarmups();
+  } catch (err) {
+    console.error('[Worker] Failed to recover stale warmup sessions:', err);
+  }
 
   console.log('[Worker] Job queue worker started — polling every 5s');
   setInterval(processTick, 5000);
