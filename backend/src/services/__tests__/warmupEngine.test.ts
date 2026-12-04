@@ -15,7 +15,7 @@ vi.mock('../humanActions.js', () => ({
   detectChallenge: vi.fn().mockResolvedValue(false),
 }));
 
-import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, dismissOnetapPrompt, runReelsActivity, runExploreActivity } from '../warmupEngine.js';
+import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, dismissOnetapPrompt, runReelsActivity, runExploreActivity, runStoryActivity } from '../warmupEngine.js';
 
 describe('appendActivityLog', () => {
   it('adds the new entry and keeps only the most recent 50', () => {
@@ -67,9 +67,19 @@ describe('buildCyclePhases', () => {
     expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE']);
   });
 
-  it('falls back to all phases when only the LIKE/FOLLOW_UNFOLLOW toggles are selected, since neither is a phase', () => {
+  it('gives REELS the whole cycle when only FOLLOW_UNFOLLOW is selected, since that toggle only does anything on reels', () => {
+    const phases = buildCyclePhases(8, ['FOLLOW_UNFOLLOW']);
+    expect(phases).toEqual([{ kind: 'REELS', ms: 8 * 60_000 }]);
+  });
+
+  it('gives REELS the whole cycle when only LIKE is selected, since that toggle only does anything on reels', () => {
+    const phases = buildCyclePhases(8, ['LIKE']);
+    expect(phases).toEqual([{ kind: 'REELS', ms: 8 * 60_000 }]);
+  });
+
+  it('gives REELS the whole cycle when both LIKE and FOLLOW_UNFOLLOW are selected with no other activity', () => {
     const phases = buildCyclePhases(8, ['LIKE', 'FOLLOW_UNFOLLOW']);
-    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE']);
+    expect(phases).toEqual([{ kind: 'REELS', ms: 8 * 60_000 }]);
   });
 });
 
@@ -174,6 +184,34 @@ describe('runReelsActivity', () => {
     const page = fakePage();
     await runReelsActivity(page, vi.fn().mockResolvedValue(false), () => 0.9, false, false, false);
     expect(page.goto).not.toHaveBeenCalled();
+  });
+});
+
+describe('runStoryActivity', () => {
+  function fakePage() {
+    return {
+      goto: vi.fn().mockResolvedValue(undefined),
+      keyboard: { press: vi.fn().mockResolvedValue(undefined) },
+    } as any;
+  }
+
+  it('opens the story tray by navigating home on the first tick of a phase', async () => {
+    const page = fakePage();
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runStoryActivity(page, click, true);
+    expect(page.goto).toHaveBeenCalledWith('https://www.instagram.com/', expect.anything());
+    expect(click).toHaveBeenCalledWith(page, 'canvas, [aria-label*="Story" i]');
+    expect(detail).toBe('viewed a story');
+  });
+
+  it('advances with ArrowRight on later ticks instead of reopening the same account\'s first story', async () => {
+    const page = fakePage();
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runStoryActivity(page, click, false);
+    expect(page.goto).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    expect(page.keyboard.press).toHaveBeenCalledWith('ArrowRight');
+    expect(detail).toBe('viewed a story');
   });
 });
 

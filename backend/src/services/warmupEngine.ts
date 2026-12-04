@@ -39,7 +39,16 @@ const PHASE_SHARES: { kind: ActivityKind; share: number }[] = [
 // whole cycle length is always used.
 function buildCyclePhases(durationMin: number, activities: ActivityKind[] = ALL_ACTIVITIES): { kind: ActivityKind; ms: number }[] {
   const filtered = PHASE_SHARES.filter((p) => activities.includes(p.kind));
-  const selected = filtered.length > 0 ? filtered : PHASE_SHARES;
+  let selected = filtered;
+  if (selected.length === 0) {
+    // LIKE/FOLLOW_UNFOLLOW only make sense as REELS sub-activities. If the
+    // caller selected only one (or both) of those toggles and no actual
+    // phase, give the whole cycle to REELS - the one surface where they do
+    // anything - instead of silently falling back to every phase (which
+    // would run Stories/Explore the user never asked for).
+    const onlyReelsToggles = activities.length > 0 && activities.every((a) => a === 'LIKE' || a === 'FOLLOW_UNFOLLOW');
+    selected = onlyReelsToggles ? PHASE_SHARES.filter((p) => p.kind === 'REELS') : PHASE_SHARES;
+  }
   const totalShare = selected.reduce((sum, p) => sum + p.share, 0);
   const cycleMinutes = Math.min(durationMin, CYCLE_BASE_MINUTES);
   const cycleMs = cycleMinutes * 60_000;
@@ -155,13 +164,29 @@ async function runReelsActivity(
   }
 }
 
-async function runStoryActivity(page: import('playwright').Page): Promise<string> {
+async function runStoryActivity(
+  page: import('playwright').Page,
+  click = humanClick,
+  navigate = true
+): Promise<string> {
   try {
-    await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await sleep(randomBetween(1000, 2000));
-    const opened = await humanClick(page, 'canvas, [aria-label*="Story" i]').catch(() => false);
-    await sleep(randomBetween(2000, 4000));
-    return opened ? 'viewed a story' : 'no story found to view';
+    if (navigate) {
+      // Only open the story tray once per phase occurrence. Reopening it on
+      // every tick always lands back on the same account's first story
+      // instead of moving forward.
+      await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await sleep(randomBetween(1000, 2000));
+      const opened = await click(page, 'canvas, [aria-label*="Story" i]').catch(() => false);
+      await sleep(randomBetween(1000, 2000));
+      return opened ? 'viewed a story' : 'no story found to view';
+    }
+    // Already inside the story viewer: Instagram's own ArrowRight shortcut
+    // advances one story at a time - through the rest of the current
+    // account's stories, then on to the next account - instead of closing
+    // and reopening the same account's first story again.
+    await page.keyboard.press('ArrowRight').catch(() => {});
+    await sleep(randomBetween(500, 1500));
+    return 'viewed a story';
   } catch (err) {
     return `failed: ${String(err)}`;
   }
@@ -176,6 +201,9 @@ async function runExploreActivity(page: import('playwright').Page, navigate = tr
       await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
       await sleep(randomBetween(1000, 2000));
     }
+    // Two scroll passes per tick so the grid actually advances at a
+    // noticeable pace instead of inching down.
+    await humanScroll(page);
     await humanScroll(page);
     return 'browsed explore';
   } catch (err) {
@@ -205,7 +233,7 @@ async function runActivity(
 ): Promise<string> {
   switch (kind) {
     case 'REELS': return runReelsActivity(page, humanClick, Math.random, likeEnabled, followEnabled, navigate);
-    case 'STORY': return runStoryActivity(page);
+    case 'STORY': return runStoryActivity(page, humanClick, navigate);
     case 'EXPLORE': return runExploreActivity(page, navigate);
     case 'PROFILE': return runProfileActivity(page);
     // FOLLOW_UNFOLLOW and LIKE are toggles consumed by the REELS branch
@@ -292,10 +320,11 @@ async function runWarmupLoop(
           }
 
           // Reels and Stories move on quickly (no need to watch one fully
-          // before the next); Explore keeps the slower, more deliberate pace.
+          // before the next); Explore is a touch slower but still brisk -
+          // scrolling a grid shouldn't feel stalled.
           const tickDelayMs = phase.kind === 'REELS' || phase.kind === 'STORY'
             ? randomBetween(2000, 6000)
-            : randomBetween(5000, 20000);
+            : randomBetween(3000, 8000);
           await sleep(tickDelayMs);
         }
 
@@ -389,6 +418,7 @@ export {
   dismissOnetapPrompt,
   runReelsActivity,
   runExploreActivity,
+  runStoryActivity,
   recoverStaleWarmups,
   runWarmupLoop,
   startWarmup,
