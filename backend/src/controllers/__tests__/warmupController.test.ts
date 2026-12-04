@@ -7,7 +7,7 @@ const { startWarmup, stopWarmup } = vi.hoisted(() => ({
 vi.mock('../../services/warmupEngine.js', () => ({
   startWarmup,
   stopWarmup,
-  ALL_ACTIVITIES: ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW'],
+  ALL_ACTIVITIES: ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW', 'LIKE'],
 }));
 
 const { findFirst } = vi.hoisted(() => ({ findFirst: vi.fn() }));
@@ -64,7 +64,7 @@ describe('startWarmupHandler', () => {
     startWarmup.mockResolvedValue({ id: 'w1' });
     const res = mockRes();
     await startWarmupHandler({ body: { userId: 'u1', sessionId: 's1', durationMin: 10 } } as any, res);
-    expect(startWarmup).toHaveBeenCalledWith('u1', 's1', 10, ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW']);
+    expect(startWarmup).toHaveBeenCalledWith('u1', 's1', 10, ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW', 'LIKE']);
   });
 
   it('passes the selected activities through to the engine', async () => {

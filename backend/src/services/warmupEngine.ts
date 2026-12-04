@@ -14,14 +14,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const USER_DATA_PATH = process.env.USER_DATA_PATH || path.join(__dirname, '..', '..');
 const PROFILES_DIR = path.join(USER_DATA_PATH, 'profiles');
 
-type ActivityKind = 'REELS' | 'STORY' | 'EXPLORE' | 'PROFILE' | 'FOLLOW_UNFOLLOW';
+// LIKE is not a timed phase of its own: it's a toggle for whether REELS'
+// occasional random like sub-activity is allowed to fire at all.
+type ActivityKind = 'REELS' | 'STORY' | 'EXPLORE' | 'PROFILE' | 'FOLLOW_UNFOLLOW' | 'LIKE';
 
 // A warm-up session runs as a scripted sequence of phases instead of picking
 // an activity at random each tick: watch some stories, then a burst of
 // reels, then browse explore, then follow a few profiles found there. Each
 // phase gets a share of one "cycle"; once all phases finish, the cycle
 // repeats from the top for as long as the session has time left.
-const ALL_ACTIVITIES: ActivityKind[] = ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW'];
+const ALL_ACTIVITIES: ActivityKind[] = ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW', 'LIKE'];
 const CYCLE_BASE_MINUTES = 8;
 const PHASE_SHARES: { kind: ActivityKind; share: number }[] = [
   { kind: 'STORY', share: 0.15 },
@@ -97,22 +99,24 @@ async function recoverStaleWarmups(): Promise<void> {
 // human-like interaction, returning a short detail string for the log.
 // A failure here ends the tick, not the whole warm-up session.
 
-// A reel is liked roughly 1 in 4 times, not on every view: liking is a
-// random sub-activity of REELS, never a guaranteed or separately
-// selectable step, so the behavior reads as human browsing rather than
-// mechanically liking every reel watched.
+// When the LIKE activity is enabled, a reel is liked roughly 1 in 4 times,
+// not on every view: liking is a random sub-activity of REELS, not a
+// guaranteed step, so the behavior reads as human browsing rather than
+// mechanically liking every reel watched. When LIKE is disabled, reels are
+// only ever scrolled through, never liked.
 const REEL_LIKE_PROBABILITY = 0.25;
 
 async function runReelsActivity(
   page: import('playwright').Page,
   click = humanClick,
-  random: () => number = Math.random
+  random: () => number = Math.random,
+  likeEnabled = true
 ): Promise<string> {
   try {
     await page.goto('https://www.instagram.com/reels/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await sleep(randomBetween(1000, 2000));
     await humanScroll(page);
-    if (random() < REEL_LIKE_PROBABILITY) {
+    if (likeEnabled && random() < REEL_LIKE_PROBABILITY) {
       // Exact match: an aria-label of "Unlike" means the reel is already
       // liked, and `*="Like"` would otherwise also match that button.
       const liked = await click(page, 'svg[aria-label="Like"]').catch(() => false);
@@ -180,13 +184,15 @@ async function runFollowUnfollowActivity(page: import('playwright').Page): Promi
   }
 }
 
-async function runActivity(kind: ActivityKind, page: import('playwright').Page): Promise<string> {
+async function runActivity(kind: ActivityKind, page: import('playwright').Page, likeEnabled = true): Promise<string> {
   switch (kind) {
-    case 'REELS': return runReelsActivity(page);
+    case 'REELS': return runReelsActivity(page, humanClick, Math.random, likeEnabled);
     case 'STORY': return runStoryActivity(page);
     case 'EXPLORE': return runExploreActivity(page);
     case 'PROFILE': return runProfileActivity(page);
     case 'FOLLOW_UNFOLLOW': return runFollowUnfollowActivity(page);
+    // LIKE is a toggle consumed by the REELS branch above, never its own phase.
+    case 'LIKE': return 'liked a reel';
   }
 }
 
@@ -230,6 +236,7 @@ async function runWarmupLoop(
     let page = await establishSession(context);
 
     const phases = buildCyclePhases(durationMin, activities);
+    const likeEnabled = activities.includes('LIKE');
     const firstPhaseKind = phases[0]?.kind;
     let firstCycle = true;
     let switchedToHeadless = false;
@@ -249,7 +256,7 @@ async function runWarmupLoop(
             break;
           }
 
-          const detail = await runActivity(phase.kind, page);
+          const detail = await runActivity(phase.kind, page, likeEnabled);
 
           const current = await prisma.warmupSession.findUnique({ where: { id: warmupId } });
           if (current) {

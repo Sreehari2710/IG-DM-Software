@@ -76,7 +76,7 @@ model WarmupSession {
   startedAt   DateTime  @default(now())
   endedAt     DateTime?
   activityLog String    @default("[]")
-  activities  String    @default("[\"STORY\",\"REELS\",\"EXPLORE\",\"FOLLOW_UNFOLLOW\"]")
+  activities  String    @default("[\"STORY\",\"REELS\",\"EXPLORE\",\"FOLLOW_UNFOLLOW\",\"LIKE\"]")
   user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   session     InstagramSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }

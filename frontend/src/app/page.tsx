@@ -27,7 +27,7 @@ type Campaign = {
 type User = { id: string; name: string; email: string };
 type Session = { id: string; username: string; proxyUrl?: string };
 type WarmupActivity = { time: string; action: string; detail: string };
-type ActivityKind = 'STORY' | 'REELS' | 'EXPLORE' | 'FOLLOW_UNFOLLOW';
+type ActivityKind = 'STORY' | 'REELS' | 'EXPLORE' | 'FOLLOW_UNFOLLOW' | 'LIKE';
 type WarmupStatus = {
   active: boolean;
   warmupSessionId?: string;
@@ -38,12 +38,13 @@ type WarmupStatus = {
   activities?: ActivityKind[];
 };
 
-const ALL_ACTIVITIES: ActivityKind[] = ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW'];
+const ALL_ACTIVITIES: ActivityKind[] = ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW', 'LIKE'];
 const ACTIVITY_LABELS: Record<ActivityKind, string> = {
   STORY: 'Stories',
   REELS: 'Reels',
   EXPLORE: 'Explore',
   FOLLOW_UNFOLLOW: 'Follow Profiles',
+  LIKE: 'Like Reels',
 };
 
 // ─── API base resolver ────────────────────────────────────────────────────────
@@ -493,7 +494,7 @@ export default function Dashboard() {
                           </label>
                         ))}
                       </div>
-                      <span className="form-hint">Pick which activities should run during warm-up. Liking is a random part of Reels (not every reel, no separate toggle).</span>
+                      <span className="form-hint">Pick which activities should run during warm-up. When "Like Reels" is on, only some reels get liked at random — not every one.</span>
                     </div>
                     <button className="btn btn-primary" disabled={!session || campaignActive || warmupBusy || warmupActivities.length === 0}
                       onClick={startWarmup}>

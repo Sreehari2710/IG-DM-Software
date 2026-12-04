@@ -17,13 +17,13 @@ CREATE TABLE IF NOT EXISTS "WarmupSession" (
     "startedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "endedAt" DATETIME,
     "activityLog" TEXT NOT NULL DEFAULT '[]',
-    "activities" TEXT NOT NULL DEFAULT '["STORY","REELS","EXPLORE","FOLLOW_UNFOLLOW"]',
+    "activities" TEXT NOT NULL DEFAULT '["STORY","REELS","EXPLORE","FOLLOW_UNFOLLOW","LIKE"]',
     CONSTRAINT "WarmupSession_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "WarmupSession_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "InstagramSession" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 )`;
 
 const WARMUP_SESSION_ACTIVITIES_COLUMN_SQL = `
-ALTER TABLE "WarmupSession" ADD COLUMN "activities" TEXT NOT NULL DEFAULT '["STORY","REELS","EXPLORE","FOLLOW_UNFOLLOW"]'`;
+ALTER TABLE "WarmupSession" ADD COLUMN "activities" TEXT NOT NULL DEFAULT '["STORY","REELS","EXPLORE","FOLLOW_UNFOLLOW","LIKE"]'`;
 
 async function ensureWarmupSessionTable(): Promise<void> {
   try {

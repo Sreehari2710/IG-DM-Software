@@ -124,6 +124,13 @@ describe('runReelsActivity', () => {
     expect(click).not.toHaveBeenCalled();
     expect(detail).toBe('scrolled through reels');
   });
+
+  it('never likes when the LIKE activity is disabled, even inside the probability window', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.1, false);
+    expect(click).not.toHaveBeenCalled();
+    expect(detail).toBe('scrolled through reels');
+  });
 });
 
 describe('recoverStaleWarmups', () => {
