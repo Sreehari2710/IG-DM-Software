@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import prisma from '../lib/prisma.js';
 import { enqueueJobs } from '../services/jobWorker.js';
-import { isSessionBusy } from '../services/sessionGuard.js';
+import { isWarmupRunningOnSession } from '../services/sessionGuard.js';
 
 // ─── Create Campaign ─────────────────────────────────────────────────────────
 export const createCampaign = async (req: Request, res: Response): Promise<void> => {
@@ -83,7 +83,7 @@ export const createCampaign = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const busyReason = await isSessionBusy(session.id);
+    const busyReason = await isWarmupRunningOnSession(session.id);
     if (busyReason) {
       res.status(400).json({ error: busyReason });
       return;
@@ -189,7 +189,7 @@ export const resumeCampaign = async (req: Request, res: Response): Promise<void>
   try {
     const existing = await prisma.campaign.findUnique({ where: { id }, select: { sessionId: true } });
     if (existing) {
-      const busyReason = await isSessionBusy(existing.sessionId);
+      const busyReason = await isWarmupRunningOnSession(existing.sessionId);
       if (busyReason) {
         res.status(400).json({ error: busyReason });
         return;

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { isSessionBusy } = vi.hoisted(() => ({ isSessionBusy: vi.fn() }));
-vi.mock('../../services/sessionGuard.js', () => ({ isSessionBusy }));
+const { isWarmupRunningOnSession } = vi.hoisted(() => ({ isWarmupRunningOnSession: vi.fn() }));
+vi.mock('../../services/sessionGuard.js', () => ({ isWarmupRunningOnSession }));
 
 const { sessionFindFirst, campaignFindMany, campaignFindUnique, campaignUpdate } = vi.hoisted(() => ({
   sessionFindFirst: vi.fn().mockResolvedValue({ id: 's1' }),
@@ -27,24 +27,38 @@ function mockRes() {
 }
 
 describe('createCampaign with an active warm-up', () => {
-  beforeEach(() => isSessionBusy.mockReset());
+  beforeEach(() => isWarmupRunningOnSession.mockReset());
 
   it('rejects with the warm-up reason instead of creating a campaign', async () => {
-    isSessionBusy.mockResolvedValue('Warm-up is currently running on this account.');
+    isWarmupRunningOnSession.mockResolvedValue('Warm-up is currently running on this account.');
     const res = mockRes();
     await createCampaign({ body: { userId: 'u1', name: 'n', type: 'DM', links: ['a'], messages: ['m'] } } as any, res);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({ error: 'Warm-up is currently running on this account.' });
   });
+
+  it('does not reject just because another campaign is already active (not a warm-up)', async () => {
+    isWarmupRunningOnSession.mockResolvedValue(null);
+    const res = mockRes();
+    await createCampaign({ body: { userId: 'u1', name: 'n2', type: 'DM', links: ['a'], messages: ['m'] } } as any, res);
+    expect(res.status).not.toHaveBeenCalledWith(400);
+  });
 });
 
 describe('resumeCampaign with an active warm-up', () => {
-  beforeEach(() => isSessionBusy.mockReset());
+  beforeEach(() => isWarmupRunningOnSession.mockReset());
 
   it('rejects with the warm-up reason instead of resuming', async () => {
-    isSessionBusy.mockResolvedValue('Warm-up is currently running on this account.');
+    isWarmupRunningOnSession.mockResolvedValue('Warm-up is currently running on this account.');
     const res = mockRes();
     await resumeCampaign({ params: { id: 'c1' } } as any, res);
     expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('allows resuming while another campaign is active (not a warm-up)', async () => {
+    isWarmupRunningOnSession.mockResolvedValue(null);
+    const res = mockRes();
+    await resumeCampaign({ params: { id: 'c1' } } as any, res);
+    expect(res.status).not.toHaveBeenCalledWith(400);
   });
 });
