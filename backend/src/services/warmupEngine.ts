@@ -14,22 +14,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const USER_DATA_PATH = process.env.USER_DATA_PATH || path.join(__dirname, '..', '..');
 const PROFILES_DIR = path.join(USER_DATA_PATH, 'profiles');
 
-// LIKE is not a timed phase of its own: it's a toggle for whether REELS'
-// occasional random like sub-activity is allowed to fire at all.
+// LIKE and FOLLOW_UNFOLLOW are not timed phases of their own: they're
+// toggles for whether REELS' occasional random like/follow sub-activities
+// are allowed to fire at all, since following from inside the reels feed
+// (the reel's own Follow control) replaced the old stand-alone
+// explore-then-follow phase.
 type ActivityKind = 'REELS' | 'STORY' | 'EXPLORE' | 'PROFILE' | 'FOLLOW_UNFOLLOW' | 'LIKE';
 
 // A warm-up session runs as a scripted sequence of phases instead of picking
 // an activity at random each tick: watch some stories, then a burst of
-// reels, then browse explore, then follow a few profiles found there. Each
-// phase gets a share of one "cycle"; once all phases finish, the cycle
-// repeats from the top for as long as the session has time left.
+// reels (liking and following some of them along the way), then browse
+// explore. Each phase gets a share of one "cycle"; once all phases finish,
+// the cycle repeats from the top for as long as the session has time left.
 const ALL_ACTIVITIES: ActivityKind[] = ['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW', 'LIKE'];
 const CYCLE_BASE_MINUTES = 8;
 const PHASE_SHARES: { kind: ActivityKind; share: number }[] = [
-  { kind: 'STORY', share: 0.15 },
-  { kind: 'REELS', share: 0.40 },
-  { kind: 'EXPLORE', share: 0.25 },
-  { kind: 'FOLLOW_UNFOLLOW', share: 0.20 },
+  { kind: 'STORY', share: 0.2 },
+  { kind: 'REELS', share: 0.5 },
+  { kind: 'EXPLORE', share: 0.3 },
 ];
 
 // Only the selected activities get a phase; the time that would have gone to
@@ -99,30 +101,55 @@ async function recoverStaleWarmups(): Promise<void> {
 // human-like interaction, returning a short detail string for the log.
 // A failure here ends the tick, not the whole warm-up session.
 
-// When the LIKE activity is enabled, a reel is liked roughly 1 in 4 times,
-// not on every view: liking is a random sub-activity of REELS, not a
-// guaranteed step, so the behavior reads as human browsing rather than
-// mechanically liking every reel watched. When LIKE is disabled, reels are
-// only ever scrolled through, never liked.
+// When enabled, a reel is liked roughly 1 in 4 times and followed roughly 1
+// in ~7 times, not on every view: both are random sub-activities of REELS,
+// not guaranteed steps, so the behavior reads as human browsing rather than
+// mechanically liking/following on every reel watched. Following happens
+// right on the reel itself (its author has a Follow control in the same
+// view), so it never leaves the reels feed to go browse explore.
 const REEL_LIKE_PROBABILITY = 0.25;
+const REEL_FOLLOW_PROBABILITY = 0.15;
 
 async function runReelsActivity(
   page: import('playwright').Page,
   click = humanClick,
   random: () => number = Math.random,
-  likeEnabled = true
+  likeEnabled = true,
+  followEnabled = true,
+  navigate = true
 ): Promise<string> {
   try {
-    await page.goto('https://www.instagram.com/reels/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await sleep(randomBetween(1000, 2000));
+    if (navigate) {
+      // Only navigate to /reels/ the first tick of this phase occurrence;
+      // later ticks just scroll the same feed onward instead of reloading
+      // and losing scroll position.
+      await page.goto('https://www.instagram.com/reels/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await sleep(randomBetween(1000, 2000));
+    }
+    // Don't wait out a full reel before moving on - a quick glance then
+    // scroll reads more human than watching every reel to the end.
     await humanScroll(page);
+
+    let detail = 'scrolled through reels';
+
     if (likeEnabled && random() < REEL_LIKE_PROBABILITY) {
       // Exact match: an aria-label of "Unlike" means the reel is already
       // liked, and `*="Like"` would otherwise also match that button.
       const liked = await click(page, 'svg[aria-label="Like"]').catch(() => false);
-      return liked ? 'liked a reel' : 'scrolled through reels (no like button found)';
+      detail = liked ? 'liked a reel' : 'scrolled through reels (no like button found)';
     }
-    return 'scrolled through reels';
+
+    if (followEnabled && random() < REEL_FOLLOW_PROBABILITY) {
+      // Exact match: avoid matching "Following" while looking for "Follow".
+      // Not scoped to a <button> tag: Instagram renders this as a div/span
+      // with role="button", not a literal <button> element. Never unfollows.
+      const followed = await click(page, ':text-is("Follow")').catch(() => false);
+      if (followed) {
+        detail = detail === 'scrolled through reels' ? 'followed the reel creator' : `${detail}; followed the reel creator`;
+      }
+    }
+
+    return detail;
   } catch (err) {
     return `failed: ${String(err)}`;
   }
@@ -140,10 +167,15 @@ async function runStoryActivity(page: import('playwright').Page): Promise<string
   }
 }
 
-async function runExploreActivity(page: import('playwright').Page): Promise<string> {
+async function runExploreActivity(page: import('playwright').Page, navigate = true): Promise<string> {
   try {
-    await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await sleep(randomBetween(1000, 2000));
+    if (navigate) {
+      // Only navigate to /explore/ the first tick of this phase occurrence;
+      // later ticks keep scrolling the same loaded grid instead of
+      // reloading it from scratch on every single tick.
+      await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await sleep(randomBetween(1000, 2000));
+    }
     await humanScroll(page);
     return 'browsed explore';
   } catch (err) {
@@ -164,34 +196,22 @@ async function runProfileActivity(page: import('playwright').Page): Promise<stri
   }
 }
 
-// Follow-only: never unfollows anything, including accounts warm-up itself
-// followed earlier in the session.
-async function runFollowUnfollowActivity(page: import('playwright').Page): Promise<string> {
-  try {
-    await page.goto('https://www.instagram.com/explore/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await sleep(randomBetween(1000, 2000));
-    const visited = await humanClick(page, 'main a[href^="/"][role="link"]').catch(() => false);
-    if (!visited) return 'no profile link found to follow';
-    await sleep(randomBetween(1500, 2500));
-    // Exact match: avoid matching "Following" while looking for "Follow".
-    // Not scoped to a <button> tag: Instagram renders this as a div/span
-    // with role="button", not a literal <button> element.
-    const followedNow = await humanClick(page, ':text-is("Follow")').catch(() => false);
-    if (!followedNow) return 'visited a profile but did not follow (already following, or no Follow button)';
-    return 'followed a profile';
-  } catch (err) {
-    return `failed: ${String(err)}`;
-  }
-}
-
-async function runActivity(kind: ActivityKind, page: import('playwright').Page, likeEnabled = true): Promise<string> {
+async function runActivity(
+  kind: ActivityKind,
+  page: import('playwright').Page,
+  likeEnabled = true,
+  followEnabled = true,
+  navigate = true
+): Promise<string> {
   switch (kind) {
-    case 'REELS': return runReelsActivity(page, humanClick, Math.random, likeEnabled);
+    case 'REELS': return runReelsActivity(page, humanClick, Math.random, likeEnabled, followEnabled, navigate);
     case 'STORY': return runStoryActivity(page);
-    case 'EXPLORE': return runExploreActivity(page);
+    case 'EXPLORE': return runExploreActivity(page, navigate);
     case 'PROFILE': return runProfileActivity(page);
-    case 'FOLLOW_UNFOLLOW': return runFollowUnfollowActivity(page);
-    // LIKE is a toggle consumed by the REELS branch above, never its own phase.
+    // FOLLOW_UNFOLLOW and LIKE are toggles consumed by the REELS branch
+    // above, never their own phase, so these branches are unreachable from
+    // runWarmupLoop (kept only for switch exhaustiveness / direct testing).
+    case 'FOLLOW_UNFOLLOW': return 'followed the reel creator';
     case 'LIKE': return 'liked a reel';
   }
 }
@@ -237,6 +257,7 @@ async function runWarmupLoop(
 
     const phases = buildCyclePhases(durationMin, activities);
     const likeEnabled = activities.includes('LIKE');
+    const followEnabled = activities.includes('FOLLOW_UNFOLLOW');
     const firstPhaseKind = phases[0]?.kind;
     let firstCycle = true;
     let switchedToHeadless = false;
@@ -245,6 +266,11 @@ async function runWarmupLoop(
     outer: while (shouldContinue({ startedAt, durationMin }, new Date(), stoppedIds.has(warmupId))) {
       for (const phase of phases) {
         const phaseEndsAt = Date.now() + phase.ms;
+        // Navigate to the phase's surface only once per phase occurrence;
+        // every later tick in this phase just keeps acting on the page
+        // already loaded, instead of reloading (and losing scroll
+        // position) on every single tick.
+        let navigatedThisPhase = false;
         while (Date.now() < phaseEndsAt && shouldContinue({ startedAt, durationMin }, new Date(), stoppedIds.has(warmupId))) {
           const challenged = await detectChallenge(page);
           if (challenged) {
@@ -256,7 +282,8 @@ async function runWarmupLoop(
             break;
           }
 
-          const detail = await runActivity(phase.kind, page, likeEnabled);
+          const detail = await runActivity(phase.kind, page, likeEnabled, followEnabled, !navigatedThisPhase);
+          navigatedThisPhase = true;
 
           const current = await prisma.warmupSession.findUnique({ where: { id: warmupId } });
           if (current) {
@@ -264,7 +291,10 @@ async function runWarmupLoop(
             await prisma.warmupSession.update({ where: { id: warmupId }, data: { activityLog: nextLog } }).catch(() => {});
           }
 
-          await sleep(randomBetween(5000, 20000));
+          // Reels move on quickly (no need to watch one fully before the
+          // next); other surfaces keep the slower, more deliberate pace.
+          const tickDelayMs = phase.kind === 'REELS' ? randomBetween(2000, 6000) : randomBetween(5000, 20000);
+          await sleep(tickDelayMs);
         }
 
         if (endedEarly) break outer;
@@ -356,6 +386,7 @@ export {
   shouldContinue,
   dismissOnetapPrompt,
   runReelsActivity,
+  runExploreActivity,
   recoverStaleWarmups,
   runWarmupLoop,
   startWarmup,

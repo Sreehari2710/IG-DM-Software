@@ -43,7 +43,7 @@ const ACTIVITY_LABELS: Record<ActivityKind, string> = {
   STORY: 'Stories',
   REELS: 'Reels',
   EXPLORE: 'Explore',
-  FOLLOW_UNFOLLOW: 'Follow Profiles',
+  FOLLOW_UNFOLLOW: 'Follow Creators',
   LIKE: 'Like Reels',
 };
 
@@ -494,7 +494,7 @@ export default function Dashboard() {
                           </label>
                         ))}
                       </div>
-                      <span className="form-hint">Pick which activities should run during warm-up. When "Like Reels" is on, only some reels get liked at random — not every one.</span>
+                      <span className="form-hint">Pick which activities should run during warm-up. "Like Reels" and "Follow Creators" happen inside the Reels feed, at random — never every reel, never an unfollow.</span>
                     </div>
                     <button className="btn btn-primary" disabled={!session || campaignActive || warmupBusy || warmupActivities.length === 0}
                       onClick={startWarmup}>

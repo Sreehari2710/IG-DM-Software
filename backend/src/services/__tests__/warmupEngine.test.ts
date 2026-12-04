@@ -15,7 +15,7 @@ vi.mock('../humanActions.js', () => ({
   detectChallenge: vi.fn().mockResolvedValue(false),
 }));
 
-import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, dismissOnetapPrompt, runReelsActivity } from '../warmupEngine.js';
+import { appendActivityLog, buildCyclePhases, shouldContinue, recoverStaleWarmups, dismissOnetapPrompt, runReelsActivity, runExploreActivity } from '../warmupEngine.js';
 
 describe('appendActivityLog', () => {
   it('adds the new entry and keeps only the most recent 50', () => {
@@ -28,9 +28,9 @@ describe('appendActivityLog', () => {
 });
 
 describe('buildCyclePhases', () => {
-  it('splits a cycle into STORY, REELS, EXPLORE, FOLLOW_UNFOLLOW in that order', () => {
+  it('splits a cycle into STORY, REELS, EXPLORE in that order', () => {
     const phases = buildCyclePhases(8);
-    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW']);
+    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE']);
   });
 
   it('gives each phase a share of the cycle length, totalling the full cycle', () => {
@@ -58,13 +58,18 @@ describe('buildCyclePhases', () => {
   });
 
   it('gives a single selected activity the entire cycle', () => {
-    const phases = buildCyclePhases(8, ['FOLLOW_UNFOLLOW']);
-    expect(phases).toEqual([{ kind: 'FOLLOW_UNFOLLOW', ms: 8 * 60_000 }]);
+    const phases = buildCyclePhases(8, ['EXPLORE']);
+    expect(phases).toEqual([{ kind: 'EXPLORE', ms: 8 * 60_000 }]);
   });
 
   it('falls back to all activities when given an empty selection', () => {
     const phases = buildCyclePhases(8, []);
-    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE', 'FOLLOW_UNFOLLOW']);
+    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE']);
+  });
+
+  it('falls back to all phases when only the LIKE/FOLLOW_UNFOLLOW toggles are selected, since neither is a phase', () => {
+    const phases = buildCyclePhases(8, ['LIKE', 'FOLLOW_UNFOLLOW']);
+    expect(phases.map(p => p.kind)).toEqual(['STORY', 'REELS', 'EXPLORE']);
   });
 });
 
@@ -113,23 +118,80 @@ describe('runReelsActivity', () => {
 
   it('likes the reel only when the random roll falls within the like probability', async () => {
     const click = vi.fn().mockResolvedValue(true);
-    const detail = await runReelsActivity(fakePage(), click, () => 0.1);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.1, true, false);
     expect(click).toHaveBeenCalledWith(expect.anything(), 'svg[aria-label="Like"]');
     expect(detail).toBe('liked a reel');
   });
 
   it('does not attempt to like outside the like probability window, most of the time', async () => {
     const click = vi.fn().mockResolvedValue(true);
-    const detail = await runReelsActivity(fakePage(), click, () => 0.9);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.9, true, false);
     expect(click).not.toHaveBeenCalled();
     expect(detail).toBe('scrolled through reels');
   });
 
   it('never likes when the LIKE activity is disabled, even inside the probability window', async () => {
     const click = vi.fn().mockResolvedValue(true);
-    const detail = await runReelsActivity(fakePage(), click, () => 0.1, false);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.1, false, false);
     expect(click).not.toHaveBeenCalled();
     expect(detail).toBe('scrolled through reels');
+  });
+
+  it('follows the reel creator only when the random roll falls within the follow probability', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.1, false, true);
+    expect(click).toHaveBeenCalledWith(expect.anything(), ':text-is("Follow")');
+    expect(detail).toBe('followed the reel creator');
+  });
+
+  it('does not attempt to follow outside the follow probability window, most of the time', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.9, false, true);
+    expect(click).not.toHaveBeenCalled();
+    expect(detail).toBe('scrolled through reels');
+  });
+
+  it('never follows when the FOLLOW_UNFOLLOW activity is disabled, even inside the probability window', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    const detail = await runReelsActivity(fakePage(), click, () => 0.1, false, false);
+    expect(click).not.toHaveBeenCalled();
+    expect(detail).toBe('scrolled through reels');
+  });
+
+  it('never unfollows: only ever clicks the Follow control, never Unfollow/Following', async () => {
+    const click = vi.fn().mockResolvedValue(true);
+    await runReelsActivity(fakePage(), click, () => 0.1, false, true);
+    expect(click.mock.calls.every(([, selector]) => !String(selector).match(/Unfollow|Following/))).toBe(true);
+  });
+
+  it('navigates to /reels/ on the first tick of a phase', async () => {
+    const page = fakePage();
+    await runReelsActivity(page, vi.fn().mockResolvedValue(false), () => 0.9, false, false, true);
+    expect(page.goto).toHaveBeenCalledWith('https://www.instagram.com/reels/', expect.anything());
+  });
+
+  it('does not re-navigate on later ticks of the same phase', async () => {
+    const page = fakePage();
+    await runReelsActivity(page, vi.fn().mockResolvedValue(false), () => 0.9, false, false, false);
+    expect(page.goto).not.toHaveBeenCalled();
+  });
+});
+
+describe('runExploreActivity', () => {
+  function fakePage() {
+    return { goto: vi.fn().mockResolvedValue(undefined) } as any;
+  }
+
+  it('navigates to /explore/ on the first tick of a phase', async () => {
+    const page = fakePage();
+    await runExploreActivity(page, true);
+    expect(page.goto).toHaveBeenCalledWith('https://www.instagram.com/explore/', expect.anything());
+  });
+
+  it('does not re-navigate on later ticks, just keeps scrolling the loaded grid', async () => {
+    const page = fakePage();
+    await runExploreActivity(page, false);
+    expect(page.goto).not.toHaveBeenCalled();
   });
 });
 
