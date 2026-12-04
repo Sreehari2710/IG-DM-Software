@@ -182,7 +182,8 @@ async function runWarmupLoop(
 ): Promise<void> {
   let context: Awaited<ReturnType<typeof launchContext>> | null = null;
   try {
-    context = await launchContext(session, true, PROFILES_DIR);
+    // TEMP: visible browser for manual review during testing — revert to `true` (headless) before merging.
+    context = await launchContext(session, false, PROFILES_DIR);
     const page = await context.newPage();
 
     while (shouldContinue({ startedAt, durationMin }, new Date(), stoppedIds.has(warmupId))) {
