@@ -291,9 +291,11 @@ async function runWarmupLoop(
             await prisma.warmupSession.update({ where: { id: warmupId }, data: { activityLog: nextLog } }).catch(() => {});
           }
 
-          // Reels move on quickly (no need to watch one fully before the
-          // next); other surfaces keep the slower, more deliberate pace.
-          const tickDelayMs = phase.kind === 'REELS' ? randomBetween(2000, 6000) : randomBetween(5000, 20000);
+          // Reels and Stories move on quickly (no need to watch one fully
+          // before the next); Explore keeps the slower, more deliberate pace.
+          const tickDelayMs = phase.kind === 'REELS' || phase.kind === 'STORY'
+            ? randomBetween(2000, 6000)
+            : randomBetween(5000, 20000);
           await sleep(tickDelayMs);
         }
 
