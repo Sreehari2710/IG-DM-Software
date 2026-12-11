@@ -212,7 +212,12 @@ export const connectInstagram = async (req: Request, res: Response): Promise<voi
     res.json({ success: true, session: { id: session.id, username: instagramUsername } });
   } catch (err) {
     console.error('[Instagram] Connect error:', err);
-    res.status(500).json({ error: 'Failed to connect Instagram account' });
+    // Forward the real reason (e.g. "Chromium browser could not be launched
+    // or installed...") instead of a blanket message - on a one-user desktop
+    // install there's no other tenant's data to leak, and a generic message
+    // left every client-side failure impossible to diagnose remotely.
+    const message = err instanceof Error && err.message ? err.message : 'Failed to connect Instagram account';
+    res.status(500).json({ error: message });
   }
 };
 

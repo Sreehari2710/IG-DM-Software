@@ -4,6 +4,36 @@ const { spawn, fork } = require('child_process');
 const net = require('net');
 const fs = require('fs');
 
+// Persist console.log/console.error to a file under userData so a user who
+// hits an error (e.g. "Connect Instagram" failing) can send us app.log
+// instead of a screenshot of DevTools, which never shows backend-side
+// errors. Capped at 5MB: once exceeded, the file is rotated (old content
+// dropped) rather than growing forever.
+const LOG_MAX_BYTES = 5 * 1024 * 1024;
+let logFilePath = null;
+try {
+  const logDir = path.join(app.getPath('userData'), 'logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  logFilePath = path.join(logDir, 'app.log');
+  const originalLog = console.log.bind(console);
+  const originalError = console.error.bind(console);
+  const appendLine = (prefix, args) => {
+    try {
+      if (fs.existsSync(logFilePath) && fs.statSync(logFilePath).size > LOG_MAX_BYTES) {
+        fs.writeFileSync(logFilePath, '');
+      }
+      const line = `${new Date().toISOString()} ${prefix} ${args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}\n`;
+      fs.appendFileSync(logFilePath, line);
+    } catch {
+      // Logging must never crash the app it's trying to diagnose.
+    }
+  };
+  console.log = (...args) => { originalLog(...args); appendLine('[LOG]', args); };
+  console.error = (...args) => { originalError(...args); appendLine('[ERROR]', args); };
+} catch (err) {
+  console.error('[Electron] Failed to set up file logging:', err);
+}
+
 // Disable hardware acceleration on Windows only to prevent GPU rendering black screen bugs
 if (process.platform === 'win32') {
   app.disableHardwareAcceleration();
