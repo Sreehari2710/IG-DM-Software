@@ -504,13 +504,22 @@ export async function runInteraction(jobId: string): Promise<void> {
     const isChallenge = result.error?.includes('Login wall or CAPTCHA detected') ?? false;
     if (isChallenge) {
       await prisma.campaign.update({ where: { id: campaign.id }, data: { status: 'PAUSED' } }).catch(() => {});
+      // The saved session looked "connected" but Instagram no longer accepts it
+      // (expired / force-logged-out). Flip it off so the Dashboard reflects
+      // reality and the user knows to reconnect, instead of every future job
+      // in every campaign failing with a confusing per-target error.
+      await prisma.instagramSession.update({ where: { id: session.id }, data: { isActive: false } }).catch(() => {});
     }
+
+    const errorMsg = isChallenge
+      ? 'Instagram session expired or requires login — please reconnect your Instagram account. Campaign paused.'
+      : result.error ?? null;
 
     await prisma.jobQueue.update({
       where: { id: jobId },
       data: {
         status: result.success ? 'DONE' : 'FAILED',
-        errorMsg: result.error ?? null,
+        errorMsg,
         executedAt: new Date(),
         retries: { increment: result.success ? 0 : 1 },
       },

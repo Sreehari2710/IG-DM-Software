@@ -60,7 +60,14 @@ async function detectChallenge(page: import('playwright').Page): Promise<boolean
   }
   const challengeText = await page.$('text=suspicious').catch(() => null);
   const loginForm = await page.$('input[name="username"]').catch(() => null);
-  return !!(challengeText || loginForm);
+  if (challengeText || loginForm) return true;
+
+  // An expired/invalidated session doesn't always redirect to /accounts/login/ —
+  // Instagram can render the same URL with a logged-out nav (Log in / Sign up)
+  // instead. Catch that case too, so automation doesn't mistake it for an
+  // ordinary "element not found" failure.
+  const loggedOutNav = await page.$('a:has-text("Log in")').catch(() => null);
+  return !!loggedOutNav;
 }
 
 export { sleep, randomBetween, humanType, humanScroll, humanClick, detectChallenge };

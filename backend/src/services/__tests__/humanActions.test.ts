@@ -21,4 +21,14 @@ describe('detectChallenge', () => {
     const page = { url: () => 'https://www.instagram.com/reels/', $: async () => null } as any;
     expect(await detectChallenge(page)).toBe(false);
   });
+
+  it('returns true when the page renders a logged-out "Log in" nav link on an ordinary URL', async () => {
+    // Instagram sometimes doesn't redirect an expired session to /accounts/login/ —
+    // it renders the same URL but with a logged-out nav (Log in / Sign up) instead.
+    const page = {
+      url: () => 'https://www.instagram.com/direct/new/',
+      $: async (sel: string) => (sel === 'a:has-text("Log in")' ? {} : null),
+    } as any;
+    expect(await detectChallenge(page)).toBe(true);
+  });
 });
