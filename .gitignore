@@ -9,6 +9,8 @@ backend/profiles/
 # Next.js build output
 frontend/.next/
 frontend/out/
+frontend/tsconfig.tsbuildinfo
+backend/tsconfig.tsbuildinfo
 
 # Electron-builder output
 dist-packed/

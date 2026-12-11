@@ -91,7 +91,7 @@ export const getWarmupStatus = async (req: Request, res: Response): Promise<void
       startedAt: row.startedAt,
       durationMin: row.durationMin,
       activityLog: JSON.parse(row.activityLog),
-      activities: JSON.parse((row as { activities?: string }).activities ?? JSON.stringify(ALL_ACTIVITIES)),
+      activities: JSON.parse(row.activities),
     });
   } catch (err) {
     console.error('[Warmup] Status error:', err);
