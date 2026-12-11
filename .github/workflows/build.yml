@@ -121,3 +121,33 @@ jobs:
         with:
           name: Vuducom-DM-Automation-Windows
           path: dist-packed/*.exe
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Vuducom-DM-Automation-macOS
+          path: installers
+
+      - name: Download Windows installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Vuducom-DM-Automation-Windows
+          path: installers
+
+      - name: Publish release with installers attached
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          make_latest: true
+          files: installers/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
