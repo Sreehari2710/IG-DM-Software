@@ -20,7 +20,11 @@ const PORT = parseInt(process.env.PORT || '5000', 10);
 
 // ─── Middleware ──────────────────────────────────────────────────────────────
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors({ origin: '*' }));
+// The packaged app serves its frontend from this same backend (same origin,
+// so CORS is moot there); only the Next.js dev server needs cross-origin
+// access. A wildcard origin let any webpage the user visits in their normal
+// browser call this localhost API via fetch() from JS, which this closes.
+app.use(cors({ origin: 'http://localhost:3010' }));
 app.use(express.json({ limit: '10mb' }));
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 500 });
 app.use(limiter);

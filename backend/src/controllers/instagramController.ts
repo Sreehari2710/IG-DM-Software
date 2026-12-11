@@ -9,6 +9,13 @@ import prisma from '../lib/prisma.js';
 import { encryptString } from '../lib/crypto.js';
 import { isUserBusy } from '../services/sessionGuard.js';
 
+// Thrown only for failures with a message safe and useful to show the end
+// user verbatim (e.g. "install Google Chrome"). Any other error caught in
+// connectInstagram is reported generically instead, so internal details
+// (file paths, Prisma/Playwright internals) never reach the client - full
+// detail still goes to console.error, which is persisted to app.log.
+class UserFacingConnectError extends Error {}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Persistent and fully writable location for user profile folders (prevents read-only Program Files errors)
@@ -119,7 +126,7 @@ export const connectInstagram = async (req: Request, res: Response): Promise<voi
         if (isInstalled) {
           context = await chromium.launchPersistentContext(profileDir, launchOptions);
         } else {
-          throw new Error('Chromium browser could not be launched or installed. Please ensure Google Chrome is installed on your machine.');
+          throw new UserFacingConnectError('Chromium browser could not be launched or installed. Please ensure Google Chrome is installed on your machine.');
         }
       }
     }
@@ -212,11 +219,11 @@ export const connectInstagram = async (req: Request, res: Response): Promise<voi
     res.json({ success: true, session: { id: session.id, username: instagramUsername } });
   } catch (err) {
     console.error('[Instagram] Connect error:', err);
-    // Forward the real reason (e.g. "Chromium browser could not be launched
-    // or installed...") instead of a blanket message - on a one-user desktop
-    // install there's no other tenant's data to leak, and a generic message
-    // left every client-side failure impossible to diagnose remotely.
-    const message = err instanceof Error && err.message ? err.message : 'Failed to connect Instagram account';
+    // Only a known, deliberately user-facing error (e.g. "install Google
+    // Chrome") is shown verbatim; anything else stays generic so internal
+    // details (file paths, driver internals) never reach the client - the
+    // full error is still in console.error above, persisted to app.log.
+    const message = err instanceof UserFacingConnectError ? err.message : 'Failed to connect Instagram account';
     res.status(500).json({ error: message });
   }
 };
