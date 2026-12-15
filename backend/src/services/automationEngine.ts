@@ -318,6 +318,29 @@ async function runCommentBot(
   }
 }
 
+// Types a (possibly multi-line) message into whatever input is already
+// focused. A literal '\n' character sent via page.keyboard.type() is
+// interpreted as the Enter key by Instagram's message box, which submits
+// the message early instead of inserting a line break — so each line
+// of a template was being sent as its own separate DM. Shift+Enter inserts
+// a line break without submitting. Does not send the message; the caller
+// presses the final Enter once typing is done.
+export async function typeMultilineMessage(page: import('playwright').Page, message: string): Promise<void> {
+  const lines = message.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    for (const char of lines[i]) {
+      await page.keyboard.type(char, { delay: randomBetween(70, 170) });
+      if (Math.random() < 0.15) await sleep(randomBetween(200, 500));
+    }
+    if (i < lines.length - 1) {
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Enter');
+      await page.keyboard.up('Shift');
+      await sleep(randomBetween(150, 400));
+    }
+  }
+}
+
 // ─── DM Bot ──────────────────────────────────────────────────────────────────
 async function runDMBot(
   page: import('playwright').Page,
@@ -444,10 +467,7 @@ async function runDMBot(
       if (el) {
         await humanClick(page, sel);
         await sleep(randomBetween(500, 1000));
-        for (const char of message) {
-          await page.keyboard.type(char, { delay: randomBetween(70, 170) });
-          if (Math.random() < 0.15) await sleep(randomBetween(200, 500));
-        }
+        await typeMultilineMessage(page, message);
         await sleep(randomBetween(800, 1500));
         await page.keyboard.press('Enter');
         await sleep(randomBetween(2000, 3000));

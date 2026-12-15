@@ -28,14 +28,19 @@ vi.mock('../humanActions.js', () => ({
   detectChallenge,
 }));
 
-import { runInteraction } from '../automationEngine.js';
+import { runInteraction, typeMultilineMessage } from '../automationEngine.js';
 
 function fakePage() {
   return {
     goto: vi.fn().mockResolvedValue(undefined),
     $: vi.fn().mockResolvedValue(null),
     locator: vi.fn().mockReturnValue({ count: vi.fn().mockResolvedValue(0) }),
-    keyboard: { type: vi.fn().mockResolvedValue(undefined), press: vi.fn().mockResolvedValue(undefined) },
+    keyboard: {
+      type: vi.fn().mockResolvedValue(undefined),
+      press: vi.fn().mockResolvedValue(undefined),
+      down: vi.fn().mockResolvedValue(undefined),
+      up: vi.fn().mockResolvedValue(undefined),
+    },
   };
 }
 
@@ -87,5 +92,44 @@ describe('runInteraction — expired session handling', () => {
     await runInteraction('job-1');
 
     expect(updateSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('typeMultilineMessage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('never types a literal newline character (which Instagram sends as Enter)', async () => {
+    const page = fakePage();
+    await typeMultilineMessage(page as any, 'line one\nline two\nline three');
+
+    const typedChars = page.keyboard.type.mock.calls.map((c: unknown[]) => c[0]);
+    expect(typedChars).not.toContain('\n');
+    expect(typedChars.join('')).toBe('line oneline twoline three');
+  });
+
+  it('inserts a Shift+Enter between lines instead of sending early (no final send here — caller sends)', async () => {
+    const page = fakePage();
+    await typeMultilineMessage(page as any, 'line one\nline two');
+
+    // Shift held down exactly once per line break (1 break for 2 lines)
+    expect(page.keyboard.down).toHaveBeenCalledTimes(1);
+    expect(page.keyboard.down).toHaveBeenCalledWith('Shift');
+    expect(page.keyboard.up).toHaveBeenCalledTimes(1);
+    expect(page.keyboard.up).toHaveBeenCalledWith('Shift');
+
+    // The one 'Enter' press here is the shift+enter line break, not a send
+    const enterPresses = page.keyboard.press.mock.calls.filter((c: unknown[]) => c[0] === 'Enter');
+    expect(enterPresses.length).toBe(1);
+  });
+
+  it('does nothing extra for a single-line message (no shift+enter, no Enter press at all)', async () => {
+    const page = fakePage();
+    await typeMultilineMessage(page as any, 'hey there');
+
+    expect(page.keyboard.down).not.toHaveBeenCalled();
+    expect(page.keyboard.up).not.toHaveBeenCalled();
+    expect(page.keyboard.press).not.toHaveBeenCalled();
   });
 });
