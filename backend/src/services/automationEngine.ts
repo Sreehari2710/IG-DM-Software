@@ -341,12 +341,46 @@ export async function typeMultilineMessage(page: import('playwright').Page, mess
   }
 }
 
+// JobQueue.message holds the ordered sequence of messages a DM campaign
+// should send to every target (the "Message 1" / "+ Add message" UI), stored
+// as a JSON array. Older jobs created before this existed still have a plain
+// string in that column, so a failed/non-array parse is treated as one
+// single message rather than an error.
+export function parseMessageSequence(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // not JSON — legacy plain-string job
+  }
+  return [raw];
+}
+
+// Sends each message in the sequence as its own DM bubble, in order — e.g.
+// "Message 1" then "Message 2" — the same way a human sends a quick reach-out
+// as several short messages instead of one long one. Assumes the message box
+// is already focused.
+export async function sendDmMessages(page: import('playwright').Page, messages: string[]): Promise<void> {
+  for (let i = 0; i < messages.length; i++) {
+    await typeMultilineMessage(page, messages[i]);
+    await sleep(randomBetween(800, 1500));
+    await page.keyboard.press('Enter');
+    await sleep(randomBetween(1500, 3000));
+    if (i < messages.length - 1) {
+      await sleep(randomBetween(1000, 2500));
+    }
+  }
+}
+
 // ─── DM Bot ──────────────────────────────────────────────────────────────────
 async function runDMBot(
   page: import('playwright').Page,
   username: string,
-  message: string
+  rawMessage: string
 ): Promise<{ success: boolean; error?: string }> {
+  const messages = parseMessageSequence(rawMessage);
   try {
     // Navigate to new DM page
     await page.goto('https://www.instagram.com/direct/new/', {
@@ -467,10 +501,7 @@ async function runDMBot(
       if (el) {
         await humanClick(page, sel);
         await sleep(randomBetween(500, 1000));
-        await typeMultilineMessage(page, message);
-        await sleep(randomBetween(800, 1500));
-        await page.keyboard.press('Enter');
-        await sleep(randomBetween(2000, 3000));
+        await sendDmMessages(page, messages);
         messageSent = true;
         break;
       }

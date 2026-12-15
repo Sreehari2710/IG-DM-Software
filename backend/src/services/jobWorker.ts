@@ -45,13 +45,17 @@ function cleanupOrphanedBrowsers(): void {
 export async function enqueueJobs(
   campaignId: string,
   targets: string[],
-  messages: string[]
+  messages: string[],
+  type?: string
 ): Promise<void> {
-  // Pair each target with a random message from the pool
+  // DM: every target gets the full ordered sequence (Message 1, Message 2, ...)
+  // sent as separate bubbles, same as a human typing one, hitting enter, then
+  // the next. COMMENT: unchanged — one random variant per target, since a
+  // single post only gets one comment.
   const jobs = targets.map((target) => ({
     campaignId,
- interactionId: target,
-    message: messages[Math.floor(Math.random() * messages.length)],
+    interactionId: target,
+    message: type === 'DM' ? JSON.stringify(messages) : messages[Math.floor(Math.random() * messages.length)],
     status: 'QUEUED',
   }));
 

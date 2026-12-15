@@ -24,6 +24,19 @@ type Campaign = {
   hourlyLimit: number; total: number; done: number; failed: number; queued: number;
   jobs?: Job[];
 };
+// DM job messages are stored as a JSON array (the ordered Message 1 / Message 2 / ...
+// sequence); Comment jobs store a single plain string. Render both sensibly.
+function formatJobMessage(raw: string, campaignType: string): string {
+  if (campaignType !== 'DM') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.join('  →  ');
+  } catch {
+    // legacy plain-string job
+  }
+  return raw;
+}
+
 type User = { id: string; name: string; email: string };
 type Session = { id: string; username: string; proxyUrl?: string };
 type WarmupActivity = { time: string; action: string; detail: string };
@@ -92,6 +105,13 @@ export default function Dashboard() {
   });
   const [formLoading, setFormLoading] = useState(false);
   const [formErr, setFormErr] = useState('');
+  // DM campaigns compose an ordered sequence of messages (Message 1, Message 2, ...)
+  // all sent as separate bubbles to every target — not a random-pick pool like Comments.
+  const [dmMessages, setDmMessages] = useState<string[]>(['']);
+  const updateDmMessage = (i: number, value: string) =>
+    setDmMessages(prev => prev.map((m, idx) => idx === i ? value : m));
+  const addDmMessage = () => setDmMessages(prev => [...prev, '']);
+  const removeDmMessage = (i: number) => setDmMessages(prev => prev.filter((_, idx) => idx !== i));
 
   // Settings form
   const [settings, setSettings] = useState({ delayMin: 8, delayMax: 20, hourlyLimit: 15 });
@@ -233,8 +253,10 @@ export default function Dashboard() {
       targets = form.targets.split(/[\n, ]+/).map(s => s.trim()).filter(Boolean);
     }
 
-    const messages = form.messages.split('\n').map(s => s.trim()).filter(Boolean);
-    
+    const messages = form.type === 'DM'
+      ? dmMessages.map(s => s.trim()).filter(Boolean)
+      : form.messages.split('\n').map(s => s.trim()).filter(Boolean);
+
     if (!form.name || !targets.length || !messages.length) {
       setFormErr('Fill in name, targets, and at least one message.'); return;
     }
@@ -247,6 +269,7 @@ export default function Dashboard() {
       });
       setShowNewCampaign(false);
       setForm({ name:'', type:'DM', targets:'', messages:'', delayMin:8, delayMax:20, hourlyLimit:15 });
+      setDmMessages(['']);
       fetchAll(user.id, true);
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
@@ -627,14 +650,43 @@ export default function Dashboard() {
                   style={{minHeight:100}}/>
                 <span className="form-hint">{form.targets.split('\n').filter(Boolean).length} targets entered</span>
               </div>
-              <div className="form-group">
-                <label className="form-label">{form.type === 'DM' ? 'Messages' : 'Comments'} Pool (one per line — picked randomly)</label>
-                <textarea className="form-textarea"
-                  placeholder={form.type === 'DM' ? 'Hey! Loved your content...\nHi there! We have an exciting opportunity...' : 'Amazing post! 🔥\nLove this! ❤️\nSo inspiring! 💯'}
-                  value={form.messages} onChange={e => setForm(f=>({...f, messages:e.target.value}))}
-                  style={{minHeight:80}}/>
-                <span className="form-hint">{form.messages.split('\n').filter(Boolean).length} message variants</span>
-              </div>
+              {form.type === 'DM' ? (
+                <div className="form-group">
+                  <label className="form-label">Message Sequence</label>
+                  <span className="form-hint" style={{display:'block', marginBottom:8}}>
+                    Each box is sent as its own message, in order, to every target — same as typing one, hitting enter, then the next.
+                  </span>
+                  {dmMessages.map((msg, i) => (
+                    <div key={i} style={{display:'flex', gap:8, alignItems:'flex-start', marginBottom:8}}>
+                      <div style={{flex:1}}>
+                        <label className="form-label" style={{fontSize:12}}>Message {i + 1}</label>
+                        <textarea className="form-textarea"
+                          placeholder={i === 0 ? 'Hey, reaching out about a collaboration...' : 'Next message...'}
+                          value={msg} onChange={e => updateDmMessage(i, e.target.value)}
+                          style={{minHeight:60}}/>
+                      </div>
+                      {dmMessages.length > 1 && (
+                        <button type="button" className="btn-ghost" style={{marginTop:24}}
+                          onClick={() => removeDmMessage(i)} title="Remove message">
+                          <X size={16}/>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button type="button" className="btn btn-secondary" style={{fontSize:13}} onClick={addDmMessage}>
+                    + Add message
+                  </button>
+                </div>
+              ) : (
+                <div className="form-group">
+                  <label className="form-label">Comments Pool (one per line — picked randomly)</label>
+                  <textarea className="form-textarea"
+                    placeholder={'Amazing post! 🔥\nLove this! ❤️\nSo inspiring! 💯'}
+                    value={form.messages} onChange={e => setForm(f=>({...f, messages:e.target.value}))}
+                    style={{minHeight:80}}/>
+                  <span className="form-hint">{form.messages.split('\n').filter(Boolean).length} comment variants</span>
+                </div>
+              )}
               <div className="grid-2" style={{marginBottom:16}}>
                 <div className="form-group" style={{marginBottom:0}}>
                   <label className="form-label">Min Delay: {form.delayMin}s</label>
@@ -738,9 +790,14 @@ export default function Dashboard() {
                               </a>
                             )}
                           </td>
-                          <td style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={job.message}>
-                            {job.message}
-                          </td>
+                          {(() => {
+                            const display = formatJobMessage(job.message, selectedCampaign.type);
+                            return (
+                              <td style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={display}>
+                                {display}
+                              </td>
+                            );
+                          })()}
                           <td>
                             <StatusBadge status={job.status}/>
                           </td>

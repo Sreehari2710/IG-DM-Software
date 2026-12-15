@@ -28,7 +28,7 @@ vi.mock('../humanActions.js', () => ({
   detectChallenge,
 }));
 
-import { runInteraction, typeMultilineMessage } from '../automationEngine.js';
+import { runInteraction, typeMultilineMessage, parseMessageSequence, sendDmMessages } from '../automationEngine.js';
 
 function fakePage() {
   return {
@@ -131,5 +131,46 @@ describe('typeMultilineMessage', () => {
     expect(page.keyboard.down).not.toHaveBeenCalled();
     expect(page.keyboard.up).not.toHaveBeenCalled();
     expect(page.keyboard.press).not.toHaveBeenCalled();
+  });
+});
+
+describe('parseMessageSequence', () => {
+  it('parses a JSON array of ordered messages (the new Message 1 / + Add message format)', () => {
+    const raw = JSON.stringify(['Hey, reaching out', 'Here is the rate card']);
+    expect(parseMessageSequence(raw)).toEqual(['Hey, reaching out', 'Here is the rate card']);
+  });
+
+  it('falls back to a single-item array for a plain-string legacy job (pre-upgrade data)', () => {
+    expect(parseMessageSequence('hey there')).toEqual(['hey there']);
+  });
+
+  it('falls back to a single-item array for invalid JSON', () => {
+    expect(parseMessageSequence('not { json')).toEqual(['not { json']);
+  });
+});
+
+describe('sendDmMessages', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sends each message in the sequence as its own bubble, in order, with Enter between each', async () => {
+    const page = fakePage();
+    await sendDmMessages(page as any, ['first message', 'second message', 'third message']);
+
+    // Enter pressed exactly 3 times — once per bubble sent
+    const enterPresses = page.keyboard.press.mock.calls.filter((c: unknown[]) => c[0] === 'Enter');
+    expect(enterPresses.length).toBe(3);
+
+    const typedChars = page.keyboard.type.mock.calls.map((c: unknown[]) => c[0]).join('');
+    expect(typedChars).toBe('first messagesecond messagethird message');
+  });
+
+  it('sends a single message with exactly one Enter press', async () => {
+    const page = fakePage();
+    await sendDmMessages(page as any, ['only message']);
+
+    const enterPresses = page.keyboard.press.mock.calls.filter((c: unknown[]) => c[0] === 'Enter');
+    expect(enterPresses.length).toBe(1);
   });
 });

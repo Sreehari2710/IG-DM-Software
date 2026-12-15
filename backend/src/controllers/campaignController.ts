@@ -105,7 +105,7 @@ export const createCampaign = async (req: Request, res: Response): Promise<void>
     });
 
     // Enqueue all jobs
-    await enqueueJobs(campaign.id, processedLinks, messages);
+    await enqueueJobs(campaign.id, processedLinks, messages, type);
 
     res.status(201).json({ success: true, campaign });
   } catch (err) {
