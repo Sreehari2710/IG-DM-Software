@@ -55,4 +55,11 @@ describe('disconnectInstagram wipes the saved browser profile', () => {
 
     expect(rm).not.toHaveBeenCalled();
   });
+
+  it('refuses to delete outside the profiles directory for a path-traversal userId', async () => {
+    const res = mockRes();
+    await disconnectInstagram({ body: { userId: '../../../../evil' } } as any, res);
+
+    expect(rm).not.toHaveBeenCalled();
+  });
 });

@@ -30,6 +30,19 @@ if (!fs.existsSync(PROFILES_DIR)) {
   fs.mkdirSync(PROFILES_DIR, { recursive: true });
 }
 
+// userId is attacker-controlled input used to build a filesystem path that
+// gets recursively deleted (disconnect) or created/launched into (connect).
+// Reject anything that isn't a plain id, and double-check the resolved path
+// still lands directly inside PROFILES_DIR, so a value like "../../evil"
+// can't escape the profiles directory.
+function resolveSafeProfileDir(userId: string): string | null {
+  if (!userId || !/^[A-Za-z0-9_-]+$/.test(userId)) return null;
+  const base = path.resolve(PROFILES_DIR);
+  const resolved = path.resolve(base, userId);
+  if (path.dirname(resolved) !== base) return null;
+  return resolved;
+}
+
 // Spawns Electron's internal Node environment to download chromium browser binaries locally if missing
 async function runSelfHealingInstaller(): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
@@ -293,8 +306,10 @@ export const disconnectInstagram = async (req: Request, res: Response): Promise<
     // Wipe the saved browser profile (cookies, local storage) so the next
     // Connect opens a logged-out browser instead of silently reusing the
     // previous Instagram account's session.
-    const profileDir = path.join(PROFILES_DIR, userId);
-    await fs.promises.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    const profileDir = resolveSafeProfileDir(userId);
+    if (profileDir) {
+      await fs.promises.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    }
 
     res.json({ success: true });
   } catch (err) {
