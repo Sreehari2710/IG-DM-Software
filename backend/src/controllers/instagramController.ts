@@ -289,6 +289,13 @@ export const disconnectInstagram = async (req: Request, res: Response): Promise<
       where: { userId },
       data: { isActive: false },
     });
+
+    // Wipe the saved browser profile (cookies, local storage) so the next
+    // Connect opens a logged-out browser instead of silently reusing the
+    // previous Instagram account's session.
+    const profileDir = path.join(PROFILES_DIR, userId);
+    await fs.promises.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+
     res.json({ success: true });
   } catch (err) {
     console.error('[Instagram] Disconnect error:', err);
