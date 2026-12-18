@@ -17,10 +17,13 @@
     "express-rate-limit": "^7.2.0",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
-    "playwright": "^1.43.0",
+    "playwright": "npm:rebrowser-playwright@1.64.1",
     "playwright-extra": "^4.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
     "zod": "^3.22.4"
+  },
+  "overrides": {
+    "playwright-core": "npm:rebrowser-playwright-core@1.64.1"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
