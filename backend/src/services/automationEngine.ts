@@ -362,8 +362,25 @@ export function parseMessageSequence(raw: string): string[] {
 // "Message 1" then "Message 2" — the same way a human sends a quick reach-out
 // as several short messages instead of one long one. Assumes the message box
 // is already focused.
-export async function sendDmMessages(page: import('playwright').Page, messages: string[]): Promise<void> {
+// Instagram allows exactly one message request to a stranger; sending a
+// second message to the same still-unaccepted thread triggers the "can't
+// receive your message" block - even though the first message went through
+// fine. So this has to be re-checked before every message after the first,
+// not just once before the whole sequence starts.
+const RESTRICTED_SELECTOR = 'text=/can.?t receive your message/i';
+
+export async function sendDmMessages(
+  page: import('playwright').Page,
+  messages: string[]
+): Promise<{ sentCount: number; blocked: boolean }> {
   for (let i = 0; i < messages.length; i++) {
+    if (i > 0) {
+      const blocked = await page.$(RESTRICTED_SELECTOR).catch(() => null);
+      if (blocked) {
+        return { sentCount: i, blocked: true };
+      }
+    }
+
     await typeMultilineMessage(page, messages[i]);
     await sleep(randomBetween(800, 1500));
     await page.keyboard.press('Enter');
@@ -372,6 +389,7 @@ export async function sendDmMessages(page: import('playwright').Page, messages: 
       await sleep(randomBetween(1000, 2500));
     }
   }
+  return { sentCount: messages.length, blocked: false };
 }
 
 // ─── DM Bot ──────────────────────────────────────────────────────────────────
@@ -488,19 +506,19 @@ async function runDMBot(
 
     await sleep(randomBetween(1500, 3000));
 
-    // Some accounts only accept DM requests from people they already follow.
-    // Instagram still opens the thread but shows this banner instead of
-    // delivering anything — without this check we'd type/send into a chat
-    // the recipient will never see and wrongly mark the job DONE.
-    const restrictedSelector = 'text=/can.?t receive your message/i';
-    const restricted = await page.$(restrictedSelector).catch(() => null);
+    // Some accounts only accept DM requests from people they already follow
+    // (or this thread already has an unaccepted request sitting in it from a
+    // prior run). Instagram still opens the thread but shows this banner
+    // instead of delivering anything — without this check we'd type/send
+    // into a chat the recipient will never see and wrongly mark the job DONE.
+    const restricted = await page.$(RESTRICTED_SELECTOR).catch(() => null);
     if (restricted) {
       // Instagram's own suggestion for this wall is "it may help to follow
       // them" - try that, then re-check once before giving up on this target.
       await humanClick(page, 'button:has-text("Follow")').catch(() => false);
       await sleep(randomBetween(1500, 2500));
 
-      const stillRestricted = await page.$(restrictedSelector).catch(() => null);
+      const stillRestricted = await page.$(RESTRICTED_SELECTOR).catch(() => null);
       if (stillRestricted) {
         return {
           success: false,
@@ -517,19 +535,50 @@ async function runDMBot(
     ];
 
     let messageSent = false;
+    let sendResult: { sentCount: number; blocked: boolean } | null = null;
     for (const sel of msgSelectors) {
       const el = await page.$(sel).catch(() => null);
       if (el) {
         await humanClick(page, sel);
         await sleep(randomBetween(500, 1000));
-        await sendDmMessages(page, messages);
+        sendResult = await sendDmMessages(page, messages);
         messageSent = true;
         break;
       }
     }
 
-    if (!messageSent) {
+    if (!messageSent || !sendResult) {
       return { success: false, error: 'Message input not found' };
+    }
+
+    if (sendResult.blocked) {
+      // Instagram only allows one message request before the recipient
+      // accepts - this hit that wall partway through the sequence. Follow
+      // and try to finish the remaining messages once before giving up.
+      await humanClick(page, 'button:has-text("Follow")').catch(() => false);
+      await sleep(randomBetween(1500, 2500));
+
+      const partialError = (totalSent: number) => ({
+        success: false as const,
+        error: `Sent ${totalSent}/${messages.length} messages to "${username}" before Instagram blocked further messages until they accept the request — followed them, but still blocked (not a bug, partial delivery)`,
+      });
+
+      // sendDmMessages only re-checks the banner from the *second* message of
+      // whatever array it's given, so the resumed (remaining) array needs its
+      // own check before its first message too, or a still-blocked thread
+      // would silently get typed into again.
+      const stillBlockedAfterFollow = await page.$(RESTRICTED_SELECTOR).catch(() => null);
+      if (stillBlockedAfterFollow) {
+        return partialError(sendResult.sentCount);
+      }
+
+      const remaining = messages.slice(sendResult.sentCount);
+      const retryResult = await sendDmMessages(page, remaining);
+      const totalSent = sendResult.sentCount + retryResult.sentCount;
+
+      if (retryResult.blocked) {
+        return partialError(totalSent);
+      }
     }
 
     return { success: true };
