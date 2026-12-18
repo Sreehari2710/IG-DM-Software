@@ -488,6 +488,18 @@ async function runDMBot(
 
     await sleep(randomBetween(1500, 3000));
 
+    // Some accounts only accept DM requests from people they already follow.
+    // Instagram still opens the thread but shows this banner instead of
+    // delivering anything — without this check we'd type/send into a chat
+    // the recipient will never see and wrongly mark the job DONE.
+    const restricted = await page.$('text=/can.?t receive your message/i').catch(() => null);
+    if (restricted) {
+      return {
+        success: false,
+        error: `"${username}" restricts DMs to accounts they follow — message not delivered (not a bug, skip this target)`,
+      };
+    }
+
     // Type and send the message
     const msgSelectors = [
       'textarea[placeholder*="Message" i]',

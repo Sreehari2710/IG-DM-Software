@@ -95,6 +95,44 @@ describe('runInteraction — expired session handling', () => {
   });
 });
 
+describe('runDMBot — recipients who restrict message requests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function fakeRestrictedPage() {
+    const page = fakePage();
+    page.$ = vi.fn().mockImplementation((sel: string) => {
+      if (/search/i.test(sel)) return Promise.resolve({});
+      if (/receive your message/i.test(sel)) return Promise.resolve({});
+      return Promise.resolve(null);
+    });
+    page.locator = vi.fn().mockReturnValue({
+      count: vi.fn().mockResolvedValue(1),
+      nth: vi.fn().mockReturnValue({
+        isVisible: vi.fn().mockResolvedValue(true),
+        scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
+        click: vi.fn().mockResolvedValue(undefined),
+      }),
+    });
+    return page;
+  }
+
+  it('reports a clear restricted-recipient error instead of falsely marking the message as sent', async () => {
+    findUnique.mockResolvedValue(fakeJob());
+    detectChallenge.mockResolvedValue(false);
+    const page = fakeRestrictedPage();
+    launchContext.mockResolvedValue({ newPage: vi.fn().mockResolvedValue(page), close: vi.fn().mockResolvedValue(undefined) });
+
+    await runInteraction('job-1');
+
+    expect(page.keyboard.type).not.toHaveBeenCalled();
+    const jobUpdateArg = updateJobQueue.mock.calls[0][0];
+    expect(jobUpdateArg.data.status).toBe('FAILED');
+    expect(jobUpdateArg.data.errorMsg).toMatch(/restrict|follow/i);
+  });
+});
+
 describe('typeMultilineMessage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
