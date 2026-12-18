@@ -63,6 +63,18 @@ export async function enqueueJobs(
   console.log(`[Worker] Enqueued ${jobs.length} jobs for campaign ${campaignId}`);
 }
 
+// The configured delayMin/delayMax is meant to be the real gap a target sees
+// between messages, but a single job's own navigation/typing already takes
+// anywhere from ~10s to well over a minute (long multi-message DM sequences
+// are typed out character by character). Adding the full configured delay on
+// top of that made campaigns run far slower than the slider implied. Instead,
+// only top up the remainder of the target window - and add nothing when the
+// job already took longer than the max.
+export function computeDelayMs(delayMinSec: number, delayMaxSec: number, elapsedMs: number): number {
+  const targetMs = delayMinSec * 1000 + Math.random() * (delayMaxSec - delayMinSec) * 1000;
+  return Math.max(0, targetMs - elapsedMs);
+}
+
 // ─── Process one job tick ─────────────────────────────────────────────────────
 async function processTick(): Promise<void> {
   if (isProcessing) return;
@@ -129,7 +141,9 @@ async function processTick(): Promise<void> {
     console.log(`[Worker] Processing job ${job.id} (${campaign.type}): ${job.interactionId}`);
 
     // Run the job
+    const jobStart = Date.now();
     await runInteraction(job.id);
+    const elapsedMs = Date.now() - jobStart;
 
     // Check if all jobs for this campaign are done
     const remaining = await prisma.jobQueue.count({
@@ -142,11 +156,11 @@ async function processTick(): Promise<void> {
       console.log(`[Worker] Campaign ${campaign.id} COMPLETED`);
     } else {
       // Schedule the next job for this campaign using a non-blocking cooldown delay
-      const delayMs =
-        campaign.delayMin * 1000 +
-        Math.random() * (campaign.delayMax - campaign.delayMin) * 1000;
+      const delayMs = computeDelayMs(campaign.delayMin, campaign.delayMax, elapsedMs);
       campaignCooldowns.set(campaign.id, Date.now() + delayMs);
-      console.log(`[Worker] Campaign ${campaign.id} cooldown set: next job in ${(delayMs / 1000).toFixed(1)}s.`);
+      console.log(
+        `[Worker] Campaign ${campaign.id} cooldown set: next job in ${(delayMs / 1000).toFixed(1)}s (last job took ${(elapsedMs / 1000).toFixed(1)}s).`
+      );
     }
   } catch (err) {
     console.error('[Worker] Tick error:', err);
