@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { findUnique, updateCampaign, updateJobQueue, updateSession, launchContext, detectChallenge } = vi.hoisted(() => ({
+const { findUnique, updateCampaign, updateJobQueue, updateSession, launchContext, detectChallenge, humanClick } = vi.hoisted(() => ({
   findUnique: vi.fn(),
   updateCampaign: vi.fn().mockResolvedValue({}),
   updateJobQueue: vi.fn().mockResolvedValue({}),
   updateSession: vi.fn().mockResolvedValue({}),
   launchContext: vi.fn(),
   detectChallenge: vi.fn(),
+  humanClick: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock('../../lib/prisma.js', () => ({
@@ -24,7 +25,7 @@ vi.mock('../humanActions.js', () => ({
   randomBetween: vi.fn().mockReturnValue(100),
   humanType: vi.fn().mockResolvedValue(undefined),
   humanScroll: vi.fn().mockResolvedValue(undefined),
-  humanClick: vi.fn().mockResolvedValue(true),
+  humanClick,
   detectChallenge,
 }));
 
@@ -118,7 +119,7 @@ describe('runDMBot — recipients who restrict message requests', () => {
     return page;
   }
 
-  it('reports a clear restricted-recipient error instead of falsely marking the message as sent', async () => {
+  it('follows the account and still reports failure when the restriction does not clear', async () => {
     findUnique.mockResolvedValue(fakeJob());
     detectChallenge.mockResolvedValue(false);
     const page = fakeRestrictedPage();
@@ -126,10 +127,43 @@ describe('runDMBot — recipients who restrict message requests', () => {
 
     await runInteraction('job-1');
 
+    expect(humanClick).toHaveBeenCalledWith(page, expect.stringContaining('Follow'));
     expect(page.keyboard.type).not.toHaveBeenCalled();
     const jobUpdateArg = updateJobQueue.mock.calls[0][0];
     expect(jobUpdateArg.data.status).toBe('FAILED');
     expect(jobUpdateArg.data.errorMsg).toMatch(/restrict|follow/i);
+  });
+
+  it('sends the message after following, once the restriction banner clears', async () => {
+    findUnique.mockResolvedValue(fakeJob());
+    detectChallenge.mockResolvedValue(false);
+    const page = fakePage();
+    let restrictionChecks = 0;
+    page.$ = vi.fn().mockImplementation((sel: string) => {
+      if (/search/i.test(sel)) return Promise.resolve({});
+      if (/receive your message/i.test(sel)) {
+        restrictionChecks++;
+        return Promise.resolve(restrictionChecks === 1 ? {} : null);
+      }
+      if (/message/i.test(sel)) return Promise.resolve({});
+      return Promise.resolve(null);
+    });
+    page.locator = vi.fn().mockReturnValue({
+      count: vi.fn().mockResolvedValue(1),
+      nth: vi.fn().mockReturnValue({
+        isVisible: vi.fn().mockResolvedValue(true),
+        scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
+        click: vi.fn().mockResolvedValue(undefined),
+      }),
+    });
+    launchContext.mockResolvedValue({ newPage: vi.fn().mockResolvedValue(page), close: vi.fn().mockResolvedValue(undefined) });
+
+    await runInteraction('job-1');
+
+    expect(humanClick).toHaveBeenCalledWith(page, expect.stringContaining('Follow'));
+    expect(page.keyboard.type).toHaveBeenCalled();
+    const jobUpdateArg = updateJobQueue.mock.calls[0][0];
+    expect(jobUpdateArg.data.status).toBe('DONE');
   });
 });
 

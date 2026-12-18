@@ -492,12 +492,21 @@ async function runDMBot(
     // Instagram still opens the thread but shows this banner instead of
     // delivering anything — without this check we'd type/send into a chat
     // the recipient will never see and wrongly mark the job DONE.
-    const restricted = await page.$('text=/can.?t receive your message/i').catch(() => null);
+    const restrictedSelector = 'text=/can.?t receive your message/i';
+    const restricted = await page.$(restrictedSelector).catch(() => null);
     if (restricted) {
-      return {
-        success: false,
-        error: `"${username}" restricts DMs to accounts they follow — message not delivered (not a bug, skip this target)`,
-      };
+      // Instagram's own suggestion for this wall is "it may help to follow
+      // them" - try that, then re-check once before giving up on this target.
+      await humanClick(page, 'button:has-text("Follow")').catch(() => false);
+      await sleep(randomBetween(1500, 2500));
+
+      const stillRestricted = await page.$(restrictedSelector).catch(() => null);
+      if (stillRestricted) {
+        return {
+          success: false,
+          error: `"${username}" restricts DMs to accounts they follow — followed them, but message still couldn't be delivered (not a bug, skip this target)`,
+        };
+      }
     }
 
     // Type and send the message
